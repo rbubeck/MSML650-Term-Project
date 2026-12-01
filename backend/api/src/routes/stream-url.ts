@@ -17,7 +17,9 @@ import type {
   StreamEpochRepository,
   TranscribeUrlSigner,
 } from '../ports.js';
+import { readJsonBody } from '../http/request.js';
 import { errorResponse, jsonResponse } from '../http/responses.js';
+import { toIsoSeconds } from '../time.js';
 
 /** The request body is empty by contract, so anything large is invalid. */
 const MAX_BODY_CHARACTERS = 1024;
@@ -42,28 +44,13 @@ const silentLogger: Logger = { log: () => undefined };
 
 type ParsedBody = { readonly ok: true; readonly channels: 1 | 2 } | { readonly ok: false };
 
-/** The body is optional. If present it must be JSON that matches the (empty) request schema. */
+/** The body is optional. If present it must be JSON that matches the request schema. */
 function parseBody(event: ApiGatewayEvent): ParsedBody {
-  const raw = event.body;
-  if (raw === undefined || raw === null) return { ok: true, channels: 1 };
-
-  const text = event.isBase64Encoded ? Buffer.from(raw, 'base64').toString('utf8') : raw;
-  if (text.length > MAX_BODY_CHARACTERS) return { ok: false };
-  if (text.trim() === '') return { ok: true, channels: 1 };
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return { ok: false };
-  }
-  const check = requestStreamUrlRequestSchema.safeParse(parsed);
+  const body = readJsonBody(event, MAX_BODY_CHARACTERS);
+  if (!body.ok) return { ok: false };
+  if (body.value === undefined) return { ok: true, channels: 1 };
+  const check = requestStreamUrlRequestSchema.safeParse(body.value);
   return check.success ? { ok: true, channels: check.data.channels ?? 1 } : { ok: false };
-}
-
-/** Formats an instant as ISO 8601 UTC with whole seconds, e.g. `2026-11-06T16:01:00Z`. */
-function toIsoSeconds(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 /**

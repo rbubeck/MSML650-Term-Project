@@ -210,7 +210,14 @@ export interface RateLimiter {
 }
 
 /** Fixed event names only, so nothing sensitive can be logged by accident. */
-export type LogEvent = 'stream_url_issued' | 'stream_url_rejected';
+export type LogEvent =
+  'stream_url_issued' | 'stream_url_rejected' | 'session_created' | 'session_create_rejected';
+
+/** Server-side ID generation. Injected so tests get predictable IDs. */
+export interface IdGenerator {
+  /** A new opaque, globally unique session ID. */
+  newSessionId(): string;
+}
 
 /**
  * Allow-listed logging. There is no free-text field and no way to pass a URL,

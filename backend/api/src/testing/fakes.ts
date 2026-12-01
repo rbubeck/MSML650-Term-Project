@@ -12,6 +12,7 @@ import type {
   CompleteSessionResult,
   CreateSessionResult,
   DeleteSessionResult,
+  IdGenerator,
   IdempotencyInput,
   ListSegmentsResult,
   ListSessionsResult,
@@ -366,6 +367,15 @@ function invert(value: string): string {
   return [...value]
     .map((character) => String.fromCharCode(0xffff - character.charCodeAt(0)))
     .join('');
+}
+
+/** Predictable IDs for tests: `sess_test_1`, `sess_test_2`, ... */
+export class SequentialIdGenerator implements IdGenerator {
+  private counter = 0;
+  newSessionId(): string {
+    this.counter += 1;
+    return `sess_test_${this.counter}`;
+  }
 }
 
 export const FAKE_TRANSCRIBE_HOST = 'transcribestreaming.us-east-1.amazonaws.com:8443';

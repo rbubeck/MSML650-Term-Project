@@ -34,7 +34,8 @@ Recorded-file/batch endpoints, export/download jobs, summaries, arbitrary profil
 |---|---|
 | Owner/state-checked Transcribe URL issuance | **Implemented, fake-tested, development-smoke-verified.** Real Cognito access-token claims reached Lambda through API Gateway and the returned URL opened Transcribe. |
 | Guarded first-stream Lambda entry point | **Implemented, fake-tested, manually deployed for development smoke.** Uses non-durable single-session state and is not an MVP repository. |
-| Create, list, read, rename sessions | Not started. |
+| Create session (`POST /v1/sessions`) | **Implemented, fake-tested.** Requires an `Idempotency-Key` header; a retry with the same key and request returns the original session. See [How create session works](#how-create-session-works). |
+| List, read, rename sessions | Not started. |
 | Phase 1 final-segment saves and acknowledgments | The standalone development `POST /segments` Lambda was smoke-tested. The Phase 1 `/v1` route and acknowledgment contract still need implementation. |
 | Session completion | Not started. |
 | Deletion | Not started. |
@@ -61,19 +62,43 @@ API Gateway (JWT verified) → handler
 
 Every response, success or error, carries `Cache-Control: no-store`. Errors use the shared envelope with fixed safe messages. The signed URL appears only in the 200 body. It never appears in an error body, a log, or a validation message. A foreign session and a missing session produce identical responses.
 
+## How create session works
+
+```text
+API Gateway (JWT verified) → handler
+  1. identity     owner = `sub` claim; ID tokens rejected                  → UNAUTHORIZED
+  2. idempotency  `Idempotency-Key` header, 1–128 of [A-Za-z0-9._:-]         → INVALID_INPUT
+  3. body         { languageCode, title? } via createSessionRequestSchema   → INVALID_INPUT
+  4. language     must be on the allowed list                              → INVALID_INPUT
+  5. admit        injected rate limiter                                    → RATE_LIMITED / CAPACITY_LIMIT
+  6. create       repository.createSession(owner, new ID, key + fingerprint)
+                    CREATED or REPLAYED → 201 + Session (identical body on a retry)
+                    IDEMPOTENCY_CONFLICT → 409 STATE_CONFLICT, nothing created
+  7. validate     our own response with sessionSchema                      (any throw → INTERNAL_ERROR)
+```
+
+- **Why the key.** If the reply is lost after the session was created, the browser retries. The key makes the retry return the same session instead of creating an orphaned second one. The browser should generate one random key per "new session" action and reuse it on retries.
+- **Fingerprint.** A SHA-256 hash of the normalized request (`languageCode` plus the trimmed `title`), so JSON whitespace, key order and title padding do not count as a different request.
+- **IDs.** The server generates `sess_<uuid>` through the injected `IdGenerator`; clients never choose IDs.
+- **Default title.** `Untitled session` when none is given.
+
 ## Layout
 
 ```text
 src/
 ├── index.ts          public exports
 ├── config.ts         validateStreamUrlConfig: Region, expiry (default 60, at most 300), allowed languages
-├── ports.ts          injectable interfaces: Clock, SessionRepository, TranscribeUrlSigner, RateLimiter, Logger
+├── ports.ts          injectable interfaces: Clock, IdGenerator, SessionRepository, TranscribeUrlSigner, RateLimiter, Logger
+├── ids.ts            createRandomIdGenerator(): sess_<uuid>
+├── time.ts           toIsoSeconds(): ISO 8601 UTC with whole seconds
 ├── http/             shared by every route
 │   ├── events.ts     minimal API Gateway HTTP API event and result shapes
 │   ├── identity.ts   owner from validated JWT claims
+│   ├── request.ts    readJsonBody (base64, size bound, parse) and readHeader (case-insensitive)
 │   └── responses.ts  response helpers, placeholder status mapping, fixed safe messages
 ├── routes/           one file per route
-│   └── stream-url.ts createStreamUrlHandler(deps): POST /v1/sessions/{sessionId}/stream-url
+│   ├── stream-url.ts     createStreamUrlHandler(deps): POST /v1/sessions/{sessionId}/stream-url
+│   └── create-session.ts createCreateSessionHandler(deps): POST /v1/sessions
 ├── aws/              code that talks to AWS (focus of real-AWS verification and IAM review)
 │   └── transcribe-signer.ts  createTranscribeUrlSigner(credentials), lambdaRuntimeCredentials()
 ├── integration/
@@ -230,6 +255,10 @@ Each item departs from, or fills a gap in, an existing rule or document. The rea
 22. **Conflicting segment reuse is per item.** The repository reports `IDENTITY_CONFLICT` for one segment rather than failing the whole batch. ADR-012 and `API_CONTRACTS.md` describe a whole-request `STATE_CONFLICT`; the handler can still map to that if the team chooses it. This remains the open contract item recorded in `packages/contracts/README.md`.
 23. **A batch save is not atomic across segments.** Each segment is its own conditional write, matching the per-item results. If a session completes mid-batch, some segments of that batch may already be stored.
 24. **A create replay returns the originally created session,** even if it was renamed or deleted since. This matches "repeat returns the original response"; revisit if the team wants replays to reflect current state.
+25. **Create returns `201` for both a new session and a replay,** with an identical body, so a retry is indistinguishable from the first success. No extra "replayed" header is sent.
+26. **A reused idempotency key with a different request returns `409 STATE_CONFLICT`.** The contract's error list has no dedicated idempotency code; adding one would be a contract change.
+27. **`Idempotency-Key` format is restricted** to 1–128 characters from `[A-Za-z0-9._:-]`. A UUID fits. The contract leaves exact syntax to schema review, so this is a proposal.
+28. **Body parsing moved to `http/request.ts`.** The stream-URL handler now uses the shared `readJsonBody`; its tests pass unchanged. How long idempotency records are kept is undecided (a repository concern).
 
 ## Next tasks
 

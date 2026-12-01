@@ -12,6 +12,8 @@ export interface ApiGatewayEvent {
       };
     };
   };
+  /** API Gateway HTTP API lowercases header names; read them with `readHeader`. */
+  readonly headers?: Readonly<Record<string, string | undefined>> | null;
   readonly pathParameters?: Readonly<Record<string, string | undefined>> | null;
   readonly body?: string | null;
   readonly isBase64Encoded?: boolean;

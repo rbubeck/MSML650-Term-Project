@@ -4,4 +4,8 @@ export * from './http/identity.js';
 export * from './ports.js';
 export * from './http/responses.js';
 export * from './routes/stream-url.js';
+export * from './routes/create-session.js';
+export * from './http/request.js';
+export * from './ids.js';
+export * from './time.js';
 export * from './aws/transcribe-signer.js';

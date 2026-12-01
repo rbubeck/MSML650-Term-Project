@@ -16,6 +16,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspace @live-transcription/contracts && tsc --project tsconfig.build.json",
+    "bundle:app": "npm run build && esbuild dist/app-lambda.js --bundle --platform=node --target=node24 --format=esm --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --sourcemap --outfile=dist/app/index.mjs",
     "bundle:smoke": "npm run build && esbuild dist/smoke-test-lambda.js --bundle --platform=node --target=node24 --format=esm --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --sourcemap --outfile=dist/smoke/index.mjs",
     "typecheck": "tsc --project tsconfig.json",
     "test": "vitest run --root ../.. backend/api"

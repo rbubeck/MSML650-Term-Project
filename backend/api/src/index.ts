@@ -16,3 +16,6 @@ export * from './http/request.js';
 export * from './ids.js';
 export * from './time.js';
 export * from './aws/transcribe-signer.js';
+export * from './app.js';
+export * from './app-config.js';
+export * from './logging.js';

@@ -223,7 +223,8 @@ export type LogEvent =
   | 'session_completed'
   | 'session_renamed'
   | 'session_deleted'
-  | 'session_change_rejected';
+  | 'session_change_rejected'
+  | 'route_not_found';
 
 /** Server-side ID generation. Injected so tests get predictable IDs. */
 export interface IdGenerator {

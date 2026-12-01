@@ -40,7 +40,8 @@ Recorded-file/batch endpoints, export/download jobs, summaries, arbitrary profil
 | Complete, rename, delete (`POST …/complete`, `PATCH /v1/sessions/{sessionId}`, `DELETE /v1/sessions/{sessionId}`) | **Implemented, fake-tested.** See [How complete, rename and delete work](#how-complete-rename-and-delete-work). Every Phase 1 route now exists. |
 | Full repository interface, in-memory fake, conformance suite | **Implemented, fake-tested.** `SessionRepository` in `src/ports.ts` covers every route; the fake and a 33-test conformance suite define the behavior the DynamoDB adapter must match. |
 | DynamoDB repository adapter | Not started (Person 4). Must pass the conformance suite. |
-| Production Lambda entry point, rate limiter and logger | Not started. The smoke-test entry point is intentionally temporary. |
+| Production Lambda entry point and logger (`app-lambda.ts`) | **Implemented, fake-tested, not deployed.** Routes all eight `/v1` routes; refuses to start until Person 4's durable repository is plugged in. See [How the production Lambda is wired](#how-the-production-lambda-is-wired). |
+| Rate limiter | Not started. Every request is admitted until per-user limits are decided. |
 
 "Fake-tested" means the normal automated tests use fake identity, repository, clock, signer, limiter and logger, plus the real signer with synthetic credentials; they make no AWS or network calls. Separately, the dated manual smoke established runtime compatibility for one development configuration. Repository commands still do not create or modify AWS resources.
 
@@ -129,6 +130,30 @@ POST /v1/sessions/{sessionId}/segments     body { segments: [1–25 finals] }, I
 - **Delete** marks the session as deleting first, so every route returns `404` for it immediately, then removes it and its segments.
 - None of the three needs an `Idempotency-Key`: each is naturally safe to repeat.
 
+## How the production Lambda is wired
+
+One Lambda serves every `/v1` route. API Gateway (HTTP API, payload v2, Cognito JWT authorizer) puts the matched route on the event as `routeKey`, for example `"PATCH /v1/sessions/{sessionId}"`, and `createApp` sends it to that route's handler. An unknown route key returns a safe `404`. `ROUTE_KEYS` in `src/app.ts` is the list infrastructure must configure.
+
+| File | Role |
+|---|---|
+| `app.ts` | `createApp(deps)`: builds all handlers once and routes by `routeKey`. Pure, so tests run it with fakes. |
+| `app-config.ts` | `loadAppConfig(env)`: validates environment variables at cold start; messages never echo values. |
+| `logging.ts` | `createJsonLogger()`: one JSON line per event, `{event, code?}` only, for CloudWatch. |
+| `app-lambda.ts` | The deployable `handler`: composes real config, signer, ID generator, clock, logger and repository, cached across warm invocations. |
+
+Environment variables:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `AWS_REGION` | yes (Lambda sets it) | Transcribe Region |
+| `ALLOWED_LANGUAGE_CODES` | yes | comma-separated, for example `en-US,es-US` |
+| `STREAM_URL_EXPIRY_SECONDS` | no | default 60, at most 300 |
+| Table names | adapter-defined | read by Person 4's adapter inside `createRepository(env)` |
+
+**Plugging in the DynamoDB adapter:** replace the body of `createRepository(env)` in `src/app-lambda.ts` with the adapter's constructor. Nothing else changes. The adapter must pass `describeSessionRepositoryConformance` first. Until then the function throws, so a deployment fails loudly rather than serving from non-durable memory.
+
+Build the self-contained Lambda file with `npm run bundle:app --workspace @live-transcription/api`. The output is `backend/api/dist/app/index.mjs` and the Lambda handler is `index.handler`. The Lambda role needs `transcribe:StartStreamTranscriptionWebSocket` plus the adapter's DynamoDB permissions. Nothing here creates or changes AWS resources.
+
 ## Layout
 
 ```text
@@ -157,6 +182,10 @@ src/
 │   └── transcribe-signer.ts  createTranscribeUrlSigner(credentials), lambdaRuntimeCredentials()
 ├── integration/
 │   └── single-session-repository.ts  guarded, non-durable first-stream test adapter
+├── app.ts            createApp(deps): one router for every /v1 route; ROUTE_KEYS
+├── app-config.ts     loadAppConfig(env): validated environment configuration
+├── app-lambda.ts     production Lambda entry point; createRepository(env) is the adapter plug-in point
+├── logging.ts        createJsonLogger(): allow-listed JSON log lines for CloudWatch
 ├── smoke-test-lambda.ts  API Gateway entry point for the first real stream test only
 └── testing/          test support; excluded from the build, never import from production code
     ├── fakes.ts                   in-memory reference SessionRepository and other fakes
@@ -327,7 +356,12 @@ Each item departs from, or fills a gap in, an existing rule or document. The rea
 39. **Complete, rename and delete take no `Idempotency-Key`.** `API_CONTRACTS.md` requires one only for create and segment upload, and these operations are naturally safe to repeat.
 40. **Success codes:** complete `200`, rename `200`, delete `204` with an empty body. Like every status in this workspace, these await the team's status-code decision.
 41. **A body on `DELETE`, or any field on `complete`, is `400`,** matching the strict schemas used everywhere else.
+42. **One Lambda for all routes, routed by `routeKey`.** Simpler to deploy and configure than eight functions, and handlers are unchanged if the team later splits them (each is already a standalone `RouteHandler`). Trade-off: one IAM role holds both Transcribe and DynamoDB permissions.
+43. **The production entry point refuses to start without a durable repository.** `createRepository` throws until Person 4's adapter is plugged in, so the non-durable fakes can never be deployed by accident. The smoke-test Lambda is untouched and still works for stream tests.
+44. **No rate limiter in production yet.** Every request is admitted; API Gateway's stage throttling is the only limit until per-user limits are decided.
+45. **Unknown routes return `404 NOT_FOUND` with "Route not found."** and log the new allow-listed event `route_not_found`. With correct infrastructure this never happens; it guards misconfiguration.
+46. **`ALLOWED_LANGUAGE_CODES` serves both create-session and stream-URL,** so a session can only be created in a language it can stream in. The final list remains a team decision.
 
 ## Next tasks
 
-The first stream has succeeded. Next, preserve the smoke deployment only as a bounded development aid, replace the single-session repository with Person 4's authoritative adapter, and implement the remaining routes with fake-backed owner-isolation and failure tests before another AWS acceptance run.
+Every Phase 1 route and the production entry point exist. Next: Person 4's DynamoDB adapter passes the conformance suite and is plugged into `createRepository`; infrastructure configures the eight `ROUTE_KEYS` against the bundled Lambda; then an AWS acceptance run of the whole browser journey. The smoke deployment stays only as a bounded development aid.

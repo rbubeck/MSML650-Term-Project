@@ -5,6 +5,8 @@
  * validated.
  */
 export interface ApiGatewayEvent {
+  /** The matched API Gateway route, for example `"GET /v1/sessions"`. */
+  readonly routeKey?: string;
   readonly requestContext?: {
     readonly authorizer?: {
       readonly jwt?: {

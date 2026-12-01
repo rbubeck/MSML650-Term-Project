@@ -2,14 +2,7 @@ import { sessionPageSchema } from '@live-transcription/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeRateLimiter, FakeSessionRepository, RecordingLogger } from '../testing/fakes.js';
 import { createListSessionsHandler } from './list-sessions.js';
-import {
-  ALICE,
-  BOB,
-  authed,
-  expectError,
-  parseBody,
-  seedSession,
-} from '../testing/read-routes.js';
+import { ALICE, BOB, authed, expectError, parseBody, seedSession } from '../testing/read-routes.js';
 
 function setup() {
   const repository = new FakeSessionRepository();

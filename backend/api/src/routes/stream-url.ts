@@ -14,7 +14,7 @@ import type {
   Identity,
   Logger,
   RateLimiter,
-  SessionRepository,
+  StreamEpochRepository,
   TranscribeUrlSigner,
 } from '../ports.js';
 import { errorResponse, jsonResponse } from '../http/responses.js';
@@ -24,7 +24,7 @@ const MAX_BODY_CHARACTERS = 1024;
 
 export interface StreamUrlHandlerDependencies {
   readonly config: StreamUrlConfig;
-  readonly repository: SessionRepository;
+  readonly repository: StreamEpochRepository;
   readonly signer: TranscribeUrlSigner;
   readonly clock: Clock;
   /** Defaults to allowing every request: real limits are undecided. */

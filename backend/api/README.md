@@ -38,7 +38,8 @@ Recorded-file/batch endpoints, export/download jobs, summaries, arbitrary profil
 | Phase 1 final-segment saves and acknowledgments | The standalone development `POST /segments` Lambda was smoke-tested. The Phase 1 `/v1` route and acknowledgment contract still need implementation. |
 | Session completion | Not started. |
 | Deletion | Not started. |
-| DynamoDB repository adapter | Not started (Person 4). |
+| Full repository interface, in-memory fake, conformance suite | **Implemented, fake-tested.** `SessionRepository` in `src/ports.ts` covers every route; the fake and a 33-test conformance suite define the behavior the DynamoDB adapter must match. |
+| DynamoDB repository adapter | Not started (Person 4). Must pass the conformance suite. |
 | Production Lambda entry point, rate limiter and logger | Not started. The smoke-test entry point is intentionally temporary. |
 
 "Fake-tested" means the normal automated tests use fake identity, repository, clock, signer, limiter and logger, plus the real signer with synthetic credentials; they make no AWS or network calls. Separately, the dated manual smoke established runtime compatibility for one development configuration. Repository commands still do not create or modify AWS resources.
@@ -78,8 +79,9 @@ src/
 ├── integration/
 │   └── single-session-repository.ts  guarded, non-durable first-stream test adapter
 ├── smoke-test-lambda.ts  API Gateway entry point for the first real stream test only
-└── testing/          test fakes; excluded from the build, never import from production code
-    └── fakes.ts
+└── testing/          test support; excluded from the build, never import from production code
+    ├── fakes.ts                   in-memory reference SessionRepository and other fakes
+    └── repository-conformance.ts  behavior suite every SessionRepository must pass
 ```
 
 Tests sit beside the code they test as `*.test.ts`. Where new code goes:
@@ -103,14 +105,35 @@ The deliverable above also lists ID generation. The stream-URL route creates no 
 
 ### Contract for the repository adapter (Person 4)
 
-`allocateStreamEpoch(ownerId, sessionId)` must be **one atomic conditional write**, not a read followed by a write:
+`SessionRepository` in `src/ports.ts` is the full storage interface. Each handler depends only on the slice it uses: the stream-URL handler and the smoke-test adapter use `StreamEpochRepository` (`allocateStreamEpoch` only).
 
-- Condition: the session exists, `ownerId` owns it, and its state is `CREATED` or `STREAMING`.
-- On success: increment the stream epoch, set the state to `STREAMING`, and return `{ status: 'ALLOCATED', streamEpoch, languageCode }`.
-- A missing session and a session owned by someone else must both return `NOT_FOUND`. If the conditional write fails, decide the result without revealing a foreign session: missing or not owned is `NOT_FOUND`; owned but in another state is `STATE_CONFLICT`.
-- Two concurrent calls must never return the same epoch.
+**Rules for every method**
 
-`FakeSessionRepository` in `src/testing/fakes.ts` implements this behavior and can serve as the shared deterministic fake.
+1. The owner is always passed in. A missing session, another user's session and a session being deleted all return `NOT_FOUND`, indistinguishably.
+2. Every check-and-change is one atomic conditional write, never a read followed by a write.
+3. Business outcomes are returned as named statuses. A thrown error means storage failed (the handler returns `INTERNAL_ERROR`).
+4. Timestamps and session IDs come from the caller.
+
+| Method | Outcomes | Behavior |
+|---|---|---|
+| `createSession(owner, session, idempotency)` | `CREATED`, `REPLAYED`, `IDEMPOTENCY_CONFLICT` | New sessions start `CREATED` at epoch 0. Same key and fingerprint replays the original session; same key with another fingerprint creates nothing. Keys are scoped per owner. |
+| `getSession(owner, id)` | `FOUND`, `NOT_FOUND` | |
+| `listSessions(owner, page)` | `PAGE`, `INVALID_CURSOR` | Newest first, excluding sessions being deleted. Cursors are opaque and bound to the owner. |
+| `renameSession(owner, id, title, now)` | `FOUND`, `NOT_FOUND` | Allowed in any readable state, including `COMPLETED`. |
+| `allocateStreamEpoch(owner, id)` | `ALLOCATED`, `NOT_FOUND`, `STATE_CONFLICT` | From `CREATED` or `STREAMING` only. Increments the epoch and sets `STREAMING`. Concurrent calls never share an epoch. |
+| `saveSegments(owner, id, segments, now)` | `PROCESSED` (per-item `SAVED` / `DUPLICATE` / `REJECTED`), `NOT_FOUND`, `STATE_CONFLICT` | Only while `STREAMING`. An epoch above the current one is `EPOCH_NOT_ISSUED`; an earlier issued epoch is accepted. Same identity and content is `DUPLICATE`; same identity, different content is `IDENTITY_CONFLICT`. **Never overwrites.** Each segment is its own conditional write, so a batch is not all-or-nothing. |
+| `listSegments(owner, id, page)` | `PAGE`, `NOT_FOUND`, `INVALID_CURSOR` | Ordered by `streamEpoch`, then `startMs`, then `resultId`. Provenance is always `client-uploaded`. |
+| `completeSession(owner, id, now)` | `COMPLETED`, `NOT_FOUND`, `STATE_CONFLICT` | From `CREATED` or `STREAMING`. Idempotent: repeating returns the same session and original `completedAt`. |
+| `deleteSession(owner, id)` | `DELETED`, `NOT_FOUND` | Marks `DELETING` first so reads are denied immediately, then removes the session and its segments. Deleting again is `NOT_FOUND`. |
+
+**Proving an adapter matches.** `src/testing/repository-conformance.ts` exports `describeSessionRepositoryConformance(name, createRepository)`. It uses only the public interface. The in-memory fake runs it in `testing/fake-repository.test.ts`; the DynamoDB adapter should run the same call with a factory that returns an empty repository. Passing it means the adapter behaves exactly like the fake the handlers are tested against.
+
+**Fit with the existing development tables** (`docs/aws-storage.md`), to agree with Person 4:
+
+- **Sessions** (`userId` + `sessionKey`): `sessionKey` = session ID suits owner-scoped lookups. Listing newest first needs an index on creation time, or a time-ordered sort key.
+- **Segments** (`sessionId` + `segmentKey`): use `segmentKey` = `streamEpoch#resultId`. The current standalone save Lambda writes unconditionally; the adapter must use a conditional put and compare the existing item to tell `DUPLICATE` from `IDENTITY_CONFLICT`.
+- **Create idempotency**: no table yet. It can be an extra item in Sessions under a reserved sort-key prefix.
+- Segments are keyed by session ID alone, so session IDs must be globally unique (random UUIDs).
 
 ## First live-stream smoke-test runtime
 
@@ -201,6 +224,12 @@ Each item departs from, or fills a gap in, an existing rule or document. The rea
 16. **The `test` script runs the root Vitest config** filtered to this workspace (`vitest run --root ../.. backend/api`), because Vitest is configured once at the root.
 17. **The signing time is read once per request** and also used for `expiresAt`, so the signature and the reported expiry agree.
 18. **`npm run check` fails at its first step in this Windows checkout.** `format:check` flags files with CRLF line endings (`core.autocrlf=true`, while `.editorconfig` asks for LF). Run the steps separately: `npx prettier --check . --end-of-line auto`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`. A `.gitattributes` with `* text=auto eol=lf` would fix it for everyone but changes every checkout, so it was not added.
+19. **The repository interface is split.** `StreamEpochRepository` (`allocateStreamEpoch` only) is extended by the full `SessionRepository`. The stream-URL handler and the smoke-test adapter depend only on the narrow slice, so adding methods did not break the smoke-test adapter or other teams' tests.
+20. **A session being deleted is `NOT_FOUND`, not `STATE_CONFLICT`.** Earlier the stream-URL handler answered `STATE_CONFLICT` for `DELETING`; the agreed repository rule treats deletion as making the session unreadable, so every operation now returns `NOT_FOUND`. The stream-URL test was updated to match.
+21. **Proposed defaults, pending team agreement:** segments are accepted only while `STREAMING`; completion is allowed from `CREATED` (an empty session); rename is allowed in any readable state; deleting an already-deleted session is `NOT_FOUND`; the create idempotency key travels in the `Idempotency-Key` header with a hash of the request body as the fingerprint.
+22. **Conflicting segment reuse is per item.** The repository reports `IDENTITY_CONFLICT` for one segment rather than failing the whole batch. ADR-012 and `API_CONTRACTS.md` describe a whole-request `STATE_CONFLICT`; the handler can still map to that if the team chooses it. This remains the open contract item recorded in `packages/contracts/README.md`.
+23. **A batch save is not atomic across segments.** Each segment is its own conditional write, matching the per-item results. If a session completes mid-batch, some segments of that batch may already be stored.
+24. **A create replay returns the originally created session,** even if it was renamed or deleted since. This matches "repeat returns the original response"; revisit if the team wants replays to reflect current state.
 
 ## Next tasks
 

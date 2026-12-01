@@ -1,4 +1,4 @@
-import type { AllocateStreamResult, SessionRepository } from '../ports.js';
+import type { AllocateStreamResult, StreamEpochRepository } from '../ports.js';
 
 export interface SingleSessionRepositoryInput {
   readonly sessionId: string;
@@ -14,7 +14,7 @@ export interface SingleSessionRepositoryInput {
  * or duplicate that state, so this MUST NOT be used for durable MVP behavior.
  * Person 4's authoritative repository replaces it without changing the route.
  */
-export class SingleSessionRepository implements SessionRepository {
+export class SingleSessionRepository implements StreamEpochRepository {
   private streamEpoch = 0;
 
   constructor(private readonly session: SingleSessionRepositoryInput) {}

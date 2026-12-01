@@ -283,7 +283,7 @@ describe('input validation', () => {
 });
 
 describe('lifecycle', () => {
-  it.each(['COMPLETED', 'DELETING', 'FAILED'] as const)(
+  it.each(['COMPLETED', 'FAILED'] as const)(
     'refuses to issue a URL for a %s session',
     async (state) => {
       const { handler, repository, signer } = setup({ state, streamEpoch: 2 });
@@ -292,6 +292,16 @@ describe('lifecycle', () => {
       expect(signer.calls).toHaveLength(0);
     },
   );
+
+  it('treats a session that is being deleted as not found', async () => {
+    const { handler, repository, signer } = setup({ state: 'DELETING', streamEpoch: 2 });
+    expectError(await handler(makeEvent()), 'NOT_FOUND');
+    expect(repository.sessions.get(SESSION_ID)).toMatchObject({
+      state: 'DELETING',
+      streamEpoch: 2,
+    });
+    expect(signer.calls).toHaveLength(0);
+  });
 });
 
 describe('admission control', () => {

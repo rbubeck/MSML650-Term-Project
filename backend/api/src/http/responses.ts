@@ -42,6 +42,11 @@ export function jsonResponse(statusCode: number, body: unknown): ApiGatewayResul
   return { statusCode, headers: { ...BASE_HEADERS }, body: JSON.stringify(body) };
 }
 
+/** A response with no body (for example `204 No Content`), still non-cacheable. */
+export function emptyResponse(statusCode: number): ApiGatewayResult {
+  return { statusCode, headers: { 'Cache-Control': 'no-store' }, body: '' };
+}
+
 export function errorResponse(code: ErrorCode, message?: string): ApiGatewayResult {
   return jsonResponse(
     ERROR_STATUS[code],

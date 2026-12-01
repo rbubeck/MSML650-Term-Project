@@ -219,7 +219,11 @@ export type LogEvent =
   | 'session_read'
   | 'session_read_rejected'
   | 'segments_saved'
-  | 'segments_rejected';
+  | 'segments_rejected'
+  | 'session_completed'
+  | 'session_renamed'
+  | 'session_deleted'
+  | 'session_change_rejected';
 
 /** Server-side ID generation. Injected so tests get predictable IDs. */
 export interface IdGenerator {

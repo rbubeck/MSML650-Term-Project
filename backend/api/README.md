@@ -36,10 +36,8 @@ Recorded-file/batch endpoints, export/download jobs, summaries, arbitrary profil
 | Guarded first-stream Lambda entry point | **Implemented, fake-tested, manually deployed for development smoke.** Uses non-durable single-session state and is not an MVP repository. |
 | Create session (`POST /v1/sessions`) | **Implemented, fake-tested.** Requires an `Idempotency-Key` header; a retry with the same key and request returns the original session. See [How create session works](#how-create-session-works). |
 | List and read sessions (`GET /v1/sessions`, `GET /v1/sessions/{sessionId}`) | **Implemented, fake-tested.** Bounded pages with opaque cursors; the detail view returns the transcript as ordered saved finals. See [How reading sessions works](#how-reading-sessions-works). |
-| Rename session | Not started. |
 | Save final segments (`POST /v1/sessions/{sessionId}/segments`) | **Implemented, fake-tested.** Per-segment results; retries are safe through segment identity; stored text is never overwritten. See [How saving segments works](#how-saving-segments-works). Ayman's standalone development `POST /segments` Lambda is separate and is superseded by this route once deployed. |
-| Session completion | Not started. |
-| Deletion | Not started. |
+| Complete, rename, delete (`POST …/complete`, `PATCH /v1/sessions/{sessionId}`, `DELETE /v1/sessions/{sessionId}`) | **Implemented, fake-tested.** See [How complete, rename and delete work](#how-complete-rename-and-delete-work). Every Phase 1 route now exists. |
 | Full repository interface, in-memory fake, conformance suite | **Implemented, fake-tested.** `SessionRepository` in `src/ports.ts` covers every route; the fake and a 33-test conformance suite define the behavior the DynamoDB adapter must match. |
 | DynamoDB repository adapter | Not started (Person 4). Must pass the conformance suite. |
 | Production Lambda entry point, rate limiter and logger | Not started. The smoke-test entry point is intentionally temporary. |
@@ -118,6 +116,19 @@ POST /v1/sessions/{sessionId}/segments     body { segments: [1–25 finals] }, I
 - **Late finals.** After a reconnect, finals from an earlier, already issued epoch are still accepted.
 - **Untrusted content.** Text is client-supplied, bounded, stored as `client-uploaded`, and never logged.
 
+## How complete, rename and delete work
+
+| Route | Body | Success | Errors |
+|---|---|---|---|
+| `POST /v1/sessions/{sessionId}/complete` | absent or `{}` | `200` completed session | 404 missing/foreign/deleted · 409 `FAILED` |
+| `PATCH /v1/sessions/{sessionId}` | `{ "title" }`, trimmed, 1–120 chars | `200` updated session | 404 |
+| `DELETE /v1/sessions/{sessionId}` | none allowed | `204`, empty body | 404 (including already deleted) |
+
+- **Complete** closes the session: afterwards stream-URL and segment uploads return `409`, while reading, renaming and deleting still work. It is idempotent (a repeat returns the same session and original `completedAt`) and allowed from `CREATED`. It cannot prove every provider final was uploaded; the browser calls it only after its observed uploads settle.
+- **Rename** changes only the title and works in every readable state, including `COMPLETED`.
+- **Delete** marks the session as deleting first, so every route returns `404` for it immediately, then removes it and its segments.
+- None of the three needs an `Idempotency-Key`: each is naturally safe to repeat.
+
 ## Layout
 
 ```text
@@ -138,7 +149,10 @@ src/
 │   ├── create-session.ts createCreateSessionHandler(deps): POST /v1/sessions
 │   ├── list-sessions.ts  createListSessionsHandler(deps): GET /v1/sessions
 │   ├── get-session.ts    createGetSessionHandler(deps): GET /v1/sessions/{sessionId}
-│   └── save-segments.ts  createSaveSegmentsHandler(deps): POST /v1/sessions/{sessionId}/segments
+│   ├── save-segments.ts  createSaveSegmentsHandler(deps): POST /v1/sessions/{sessionId}/segments
+│   ├── complete-session.ts createCompleteSessionHandler(deps): POST /v1/sessions/{sessionId}/complete
+│   ├── rename-session.ts   createRenameSessionHandler(deps): PATCH /v1/sessions/{sessionId}
+│   └── delete-session.ts   createDeleteSessionHandler(deps): DELETE /v1/sessions/{sessionId}
 ├── aws/              code that talks to AWS (focus of real-AWS verification and IAM review)
 │   └── transcribe-signer.ts  createTranscribeUrlSigner(credentials), lambdaRuntimeCredentials()
 ├── integration/
@@ -310,6 +324,9 @@ Each item departs from, or fills a gap in, an existing rule or document. The rea
 36. **The per-item `IDENTITY_CONFLICT` is kept** (see entry 22); `API_CONTRACTS.md` describes a whole-request `STATE_CONFLICT`. Still an open team decision.
 37. **The upload body is capped at 64 KB** before parsing (25 finals of up to 2,000 characters plus JSON overhead).
 38. **The `Idempotency-Key` check is shared** (`readIdempotencyKey` in `http/request.ts`), used by create and segment upload.
+39. **Complete, rename and delete take no `Idempotency-Key`.** `API_CONTRACTS.md` requires one only for create and segment upload, and these operations are naturally safe to repeat.
+40. **Success codes:** complete `200`, rename `200`, delete `204` with an empty body. Like every status in this workspace, these await the team's status-code decision.
+41. **A body on `DELETE`, or any field on `complete`, is `400`,** matching the strict schemas used everywhere else.
 
 ## Next tasks
 

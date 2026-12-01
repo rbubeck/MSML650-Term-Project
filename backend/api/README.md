@@ -35,7 +35,8 @@ Recorded-file/batch endpoints, export/download jobs, summaries, arbitrary profil
 | Owner/state-checked Transcribe URL issuance | **Implemented, fake-tested, development-smoke-verified.** Real Cognito access-token claims reached Lambda through API Gateway and the returned URL opened Transcribe. |
 | Guarded first-stream Lambda entry point | **Implemented, fake-tested, manually deployed for development smoke.** Uses non-durable single-session state and is not an MVP repository. |
 | Create session (`POST /v1/sessions`) | **Implemented, fake-tested.** Requires an `Idempotency-Key` header; a retry with the same key and request returns the original session. See [How create session works](#how-create-session-works). |
-| List, read, rename sessions | Not started. |
+| List and read sessions (`GET /v1/sessions`, `GET /v1/sessions/{sessionId}`) | **Implemented, fake-tested.** Bounded pages with opaque cursors; the detail view returns the transcript as ordered saved finals. See [How reading sessions works](#how-reading-sessions-works). |
+| Rename session | Not started. |
 | Phase 1 final-segment saves and acknowledgments | The standalone development `POST /segments` Lambda was smoke-tested. The Phase 1 `/v1` route and acknowledgment contract still need implementation. |
 | Session completion | Not started. |
 | Deletion | Not started. |
@@ -82,6 +83,24 @@ API Gateway (JWT verified) → handler
 - **IDs.** The server generates `sess_<uuid>` through the injected `IdGenerator`; clients never choose IDs.
 - **Default title.** `Untitled session` when none is given.
 
+## How reading sessions works
+
+```text
+GET /v1/sessions                        history list, newest first
+  identity → query (limit default 20, max 50; cursor) → admit → repository.listSessions
+  200 { items, nextCursor? }      bad or foreign cursor, unknown parameter → 400 INVALID_INPUT
+
+GET /v1/sessions/{sessionId}            one session plus its transcript
+  identity → session ID + query (limit default 100, max 200; cursor) → admit
+  → repository.getSession → repository.listSegments
+  200 { ...session, segments: { items, nextCursor? } }
+  missing, foreign or deleted → identical 404     bad cursor → 400
+```
+
+- **Pagination.** Each response is one bounded page. Pass `nextCursor` back as `?cursor=` for the next page. Cursors are opaque and bound to the owner (and, for segments, to the session), so another user's or another session's cursor is rejected.
+- **Transcript order.** Segments come back ordered by `streamEpoch`, `startMs`, then `resultId`, each with `client-uploaded` provenance. The browser joins them into one document (ADR-012).
+- **Privacy.** Every response is `no-store`. Logs carry only the event name and error code, never titles, transcript text or IDs.
+
 ## Layout
 
 ```text
@@ -94,11 +113,14 @@ src/
 ├── http/             shared by every route
 │   ├── events.ts     minimal API Gateway HTTP API event and result shapes
 │   ├── identity.ts   owner from validated JWT claims
+│   ├── handler.ts    createRoute: shared auth, admission, rejection logging and safe 500s; queryParameters
 │   ├── request.ts    readJsonBody (base64, size bound, parse) and readHeader (case-insensitive)
 │   └── responses.ts  response helpers, placeholder status mapping, fixed safe messages
 ├── routes/           one file per route
 │   ├── stream-url.ts     createStreamUrlHandler(deps): POST /v1/sessions/{sessionId}/stream-url
-│   └── create-session.ts createCreateSessionHandler(deps): POST /v1/sessions
+│   ├── create-session.ts createCreateSessionHandler(deps): POST /v1/sessions
+│   ├── list-sessions.ts  createListSessionsHandler(deps): GET /v1/sessions
+│   └── get-session.ts    createGetSessionHandler(deps): GET /v1/sessions/{sessionId}
 ├── aws/              code that talks to AWS (focus of real-AWS verification and IAM review)
 │   └── transcribe-signer.ts  createTranscribeUrlSigner(credentials), lambdaRuntimeCredentials()
 ├── integration/
@@ -106,6 +128,7 @@ src/
 ├── smoke-test-lambda.ts  API Gateway entry point for the first real stream test only
 └── testing/          test support; excluded from the build, never import from production code
     ├── fakes.ts                   in-memory reference SessionRepository and other fakes
+    ├── read-routes.ts             shared helpers for the read-route tests
     └── repository-conformance.ts  behavior suite every SessionRepository must pass
 ```
 
@@ -259,6 +282,11 @@ Each item departs from, or fills a gap in, an existing rule or document. The rea
 26. **A reused idempotency key with a different request returns `409 STATE_CONFLICT`.** The contract's error list has no dedicated idempotency code; adding one would be a contract change.
 27. **`Idempotency-Key` format is restricted** to 1–128 characters from `[A-Za-z0-9._:-]`. A UUID fits. The contract leaves exact syntax to schema review, so this is a proposal.
 28. **Body parsing moved to `http/request.ts`.** The stream-URL handler now uses the shared `readJsonBody`; its tests pass unchanged. How long idempotency records are kept is undecided (a repository concern).
+29. **Shared route plumbing lives in `http/handler.ts`.** `createRoute` authenticates first, gives each route `reject` and `admit`, and turns any thrown error into a safe `INTERNAL_ERROR`. Every route now uses it; the existing route tests pass unchanged.
+30. **Reads go through the rate limiter,** like writes, for consistency and to bound database cost.
+31. **Unknown query parameters are rejected** with `400`, matching the strict schemas. A malformed or foreign cursor is also `400 INVALID_INPUT`, not 404.
+32. **The detail view is two repository calls, not one snapshot.** A session deleted between them yields a safe 404; a transcript slightly behind a concurrent save is acceptable for reading.
+33. **Test helpers must live in `src/testing/`.** Only that folder and `*.test.ts` files are excluded from the build; a helper elsewhere would ship in `dist/` and import Vitest.
 
 ## Next tasks
 

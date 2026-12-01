@@ -4,43 +4,26 @@ import {
   requestStreamUrlRequestSchema,
   sessionIdSchema,
   streamUrlResponseSchema,
-  type ErrorCode,
 } from '@live-transcription/contracts';
 import type { StreamUrlConfig } from '../config.js';
-import type { ApiGatewayEvent, ApiGatewayResult } from '../http/events.js';
-import { identityFromEvent } from '../http/identity.js';
-import type {
-  Clock,
-  Identity,
-  Logger,
-  RateLimiter,
-  StreamEpochRepository,
-  TranscribeUrlSigner,
-} from '../ports.js';
+import type { ApiGatewayEvent } from '../http/events.js';
+import { createRoute, type CommonRouteDependencies, type RouteHandler } from '../http/handler.js';
 import { readJsonBody } from '../http/request.js';
-import { errorResponse, jsonResponse } from '../http/responses.js';
+import { jsonResponse } from '../http/responses.js';
+import type { Clock, StreamEpochRepository, TranscribeUrlSigner } from '../ports.js';
 import { toIsoSeconds } from '../time.js';
 
-/** The request body is empty by contract, so anything large is invalid. */
+/** The request body is empty or `{ "channels": 2 }`, so anything large is invalid. */
 const MAX_BODY_CHARACTERS = 1024;
 
-export interface StreamUrlHandlerDependencies {
+export interface StreamUrlHandlerDependencies extends CommonRouteDependencies {
   readonly config: StreamUrlConfig;
   readonly repository: StreamEpochRepository;
   readonly signer: TranscribeUrlSigner;
   readonly clock: Clock;
-  /** Defaults to allowing every request: real limits are undecided. */
-  readonly rateLimiter?: RateLimiter;
-  /** Defaults to a logger that records nothing. */
-  readonly logger?: Logger;
-  /** Defaults to reading the validated JWT claims from the API Gateway event. */
-  readonly resolveIdentity?: (event: ApiGatewayEvent) => Identity | null;
 }
 
-export type StreamUrlHandler = (event: ApiGatewayEvent) => Promise<ApiGatewayResult>;
-
-const allowAll: RateLimiter = { check: () => Promise.resolve('ALLOW') };
-const silentLogger: Logger = { log: () => undefined };
+export type StreamUrlHandler = RouteHandler;
 
 type ParsedBody = { readonly ok: true; readonly channels: 1 | 2 } | { readonly ok: false };
 
@@ -65,27 +48,18 @@ function parseBody(event: ApiGatewayEvent): ParsedBody {
  */
 export function createStreamUrlHandler(deps: StreamUrlHandlerDependencies): StreamUrlHandler {
   const { config, repository, signer, clock } = deps;
-  const rateLimiter = deps.rateLimiter ?? allowAll;
-  const logger = deps.logger ?? silentLogger;
-  const resolveIdentity = deps.resolveIdentity ?? identityFromEvent;
 
-  function reject(code: ErrorCode, message?: string): ApiGatewayResult {
-    logger.log('stream_url_rejected', { code });
-    return errorResponse(code, message);
-  }
-
-  return async (event) => {
-    try {
-      const identity = resolveIdentity(event);
-      if (identity === null) return reject('UNAUTHORIZED');
-
+  return createRoute(
+    deps,
+    'stream_url_rejected',
+    async (event, { identity, reject, admit, logger }) => {
       const sessionId = sessionIdSchema.safeParse(event.pathParameters?.['sessionId']);
       if (!sessionId.success) return reject('INVALID_INPUT');
       const body = parseBody(event);
       if (!body.ok) return reject('INVALID_INPUT');
 
-      const admission = await rateLimiter.check(identity.ownerId);
-      if (admission !== 'ALLOW') return reject(admission);
+      const refused = await admit();
+      if (refused !== null) return refused;
 
       // One atomic call: missing and foreign sessions both come back as NOT_FOUND.
       const allocation = await repository.allocateStreamEpoch(identity.ownerId, sessionId.data);
@@ -131,8 +105,6 @@ export function createStreamUrlHandler(deps: StreamUrlHandlerDependencies): Stre
 
       logger.log('stream_url_issued');
       return jsonResponse(200, response.data);
-    } catch {
-      return reject('INTERNAL_ERROR');
-    }
-  };
+    },
+  );
 }

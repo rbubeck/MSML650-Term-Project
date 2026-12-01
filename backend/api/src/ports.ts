@@ -211,7 +211,13 @@ export interface RateLimiter {
 
 /** Fixed event names only, so nothing sensitive can be logged by accident. */
 export type LogEvent =
-  'stream_url_issued' | 'stream_url_rejected' | 'session_created' | 'session_create_rejected';
+  | 'stream_url_issued'
+  | 'stream_url_rejected'
+  | 'session_created'
+  | 'session_create_rejected'
+  | 'sessions_listed'
+  | 'session_read'
+  | 'session_read_rejected';
 
 /** Server-side ID generation. Injected so tests get predictable IDs. */
 export interface IdGenerator {

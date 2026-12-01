@@ -37,7 +37,7 @@ Recorded-file/batch endpoints, export/download jobs, summaries, arbitrary profil
 | Create session (`POST /v1/sessions`) | **Implemented, fake-tested.** Requires an `Idempotency-Key` header; a retry with the same key and request returns the original session. See [How create session works](#how-create-session-works). |
 | List and read sessions (`GET /v1/sessions`, `GET /v1/sessions/{sessionId}`) | **Implemented, fake-tested.** Bounded pages with opaque cursors; the detail view returns the transcript as ordered saved finals. See [How reading sessions works](#how-reading-sessions-works). |
 | Rename session | Not started. |
-| Phase 1 final-segment saves and acknowledgments | The standalone development `POST /segments` Lambda was smoke-tested. The Phase 1 `/v1` route and acknowledgment contract still need implementation. |
+| Save final segments (`POST /v1/sessions/{sessionId}/segments`) | **Implemented, fake-tested.** Per-segment results; retries are safe through segment identity; stored text is never overwritten. See [How saving segments works](#how-saving-segments-works). Ayman's standalone development `POST /segments` Lambda is separate and is superseded by this route once deployed. |
 | Session completion | Not started. |
 | Deletion | Not started. |
 | Full repository interface, in-memory fake, conformance suite | **Implemented, fake-tested.** `SessionRepository` in `src/ports.ts` covers every route; the fake and a 33-test conformance suite define the behavior the DynamoDB adapter must match. |
@@ -101,6 +101,23 @@ GET /v1/sessions/{sessionId}            one session plus its transcript
 - **Transcript order.** Segments come back ordered by `streamEpoch`, `startMs`, then `resultId`, each with `client-uploaded` provenance. The browser joins them into one document (ADR-012).
 - **Privacy.** Every response is `no-store`. Logs carry only the event name and error code, never titles, transcript text or IDs.
 
+## How saving segments works
+
+```text
+POST /v1/sessions/{sessionId}/segments     body { segments: [1–25 finals] }, Idempotency-Key header
+  identity → session ID + key + body (64 KB cap, shared schema) → admit
+  → repository.saveSegments (one conditional write per segment)
+  200 { results: [one per segment, in input order] }
+        SAVED | DUPLICATE (identical retry) | REJECTED (EPOCH_NOT_ISSUED | IDENTITY_CONFLICT)
+  missing, foreign or deleted → identical 404     not STREAMING (e.g. completed) → 409
+```
+
+- **Durable acknowledgment.** The response is sent only after the writes succeed. `SAVED` and `DUPLICATE` both mean the text is stored, so the UI can mark either as saved.
+- **Safe retries.** Each segment's identity (`streamEpoch`, `resultId`) deduplicates it, so resending a batch never stores anything twice. The `Idempotency-Key` header is required by the contract but not stored.
+- **No overwrites.** Same identity with different text is `IDENTITY_CONFLICT`; the stored text stays.
+- **Late finals.** After a reconnect, finals from an earlier, already issued epoch are still accepted.
+- **Untrusted content.** Text is client-supplied, bounded, stored as `client-uploaded`, and never logged.
+
 ## Layout
 
 ```text
@@ -120,7 +137,8 @@ src/
 │   ├── stream-url.ts     createStreamUrlHandler(deps): POST /v1/sessions/{sessionId}/stream-url
 │   ├── create-session.ts createCreateSessionHandler(deps): POST /v1/sessions
 │   ├── list-sessions.ts  createListSessionsHandler(deps): GET /v1/sessions
-│   └── get-session.ts    createGetSessionHandler(deps): GET /v1/sessions/{sessionId}
+│   ├── get-session.ts    createGetSessionHandler(deps): GET /v1/sessions/{sessionId}
+│   └── save-segments.ts  createSaveSegmentsHandler(deps): POST /v1/sessions/{sessionId}/segments
 ├── aws/              code that talks to AWS (focus of real-AWS verification and IAM review)
 │   └── transcribe-signer.ts  createTranscribeUrlSigner(credentials), lambdaRuntimeCredentials()
 ├── integration/
@@ -287,6 +305,11 @@ Each item departs from, or fills a gap in, an existing rule or document. The rea
 31. **Unknown query parameters are rejected** with `400`, matching the strict schemas. A malformed or foreign cursor is also `400 INVALID_INPUT`, not 404.
 32. **The detail view is two repository calls, not one snapshot.** A session deleted between them yields a safe 404; a transcript slightly behind a concurrent save is acceptable for reading.
 33. **Test helpers must live in `src/testing/`.** Only that folder and `*.test.ts` files are excluded from the build; a helper elsewhere would ship in `dist/` and import Vitest.
+34. **The segment upload's `Idempotency-Key` is required but not stored.** `API_CONTRACTS.md` requires it; per-segment identity already makes retries safe, so a request-level record would add storage without protection. Visible effect: a retried batch reports `DUPLICATE` where the first attempt reported `SAVED`; both mean durable.
+35. **A segment batch always returns `200` with per-item results,** even when some are rejected. Whole-request errors are reserved for authentication, invalid input, `404` and `409`.
+36. **The per-item `IDENTITY_CONFLICT` is kept** (see entry 22); `API_CONTRACTS.md` describes a whole-request `STATE_CONFLICT`. Still an open team decision.
+37. **The upload body is capped at 64 KB** before parsing (25 finals of up to 2,000 characters plus JSON overhead).
+38. **The `Idempotency-Key` check is shared** (`readIdempotencyKey` in `http/request.ts`), used by create and segment upload.
 
 ## Next tasks
 

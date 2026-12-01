@@ -40,3 +40,15 @@ export function readHeader(event: ApiGatewayEvent, name: string): string | undef
   }
   return undefined;
 }
+
+/**
+ * `Idempotency-Key` format: 1–128 characters from a safe set. A UUID fits.
+ * Bounded and restricted so the key is safe to store and compare.
+ */
+export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** The request's `Idempotency-Key` header if present and well formed, otherwise `undefined`. */
+export function readIdempotencyKey(event: ApiGatewayEvent): string | undefined {
+  const key = readHeader(event, 'Idempotency-Key');
+  return key !== undefined && IDEMPOTENCY_KEY_PATTERN.test(key) ? key : undefined;
+}

@@ -7,6 +7,7 @@ export * from './routes/stream-url.js';
 export * from './routes/create-session.js';
 export * from './routes/list-sessions.js';
 export * from './routes/get-session.js';
+export * from './routes/save-segments.js';
 export * from './http/handler.js';
 export * from './http/request.js';
 export * from './ids.js';

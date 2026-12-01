@@ -5,7 +5,7 @@ import {
   type CreateSessionRequest,
 } from '@live-transcription/contracts';
 import { createRoute, type CommonRouteDependencies, type RouteHandler } from '../http/handler.js';
-import { readHeader, readJsonBody } from '../http/request.js';
+import { readIdempotencyKey, readJsonBody } from '../http/request.js';
 import { jsonResponse } from '../http/responses.js';
 import type { Clock, IdGenerator, SessionRepository } from '../ports.js';
 import { toIsoSeconds } from '../time.js';
@@ -15,12 +15,6 @@ export const DEFAULT_SESSION_TITLE = 'Untitled session';
 
 /** The create body is small: a language code and an optional title. */
 const MAX_BODY_CHARACTERS = 4096;
-
-/**
- * `Idempotency-Key` format: 1–128 characters from a safe set. A UUID fits.
- * Bounded and restricted so the key is safe to store and compare.
- */
-const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
 export interface CreateSessionHandlerDependencies extends CommonRouteDependencies {
   /** Only `createSession` is used. */
@@ -64,8 +58,8 @@ export function createCreateSessionHandler(
     deps,
     'session_create_rejected',
     async (event, { identity, reject, admit, logger }) => {
-      const idempotencyKey = readHeader(event, 'Idempotency-Key');
-      if (idempotencyKey === undefined || !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+      const idempotencyKey = readIdempotencyKey(event);
+      if (idempotencyKey === undefined) {
         return reject('INVALID_INPUT', 'A valid Idempotency-Key header is required.');
       }
 

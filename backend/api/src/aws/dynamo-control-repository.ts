@@ -1,11 +1,28 @@
 import { createHash } from 'node:crypto';
-import { GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import type { DynamoDBDocumentClient, TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
+import { setTimeout } from 'node:timers/promises';
+import {
+  BatchWriteCommand,
+  DeleteCommand,
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb';
+import type {
+  BatchWriteCommandInput,
+  BatchWriteCommandOutput,
+  DynamoDBDocumentClient,
+  QueryCommandInput,
+  QueryCommandOutput,
+  TransactWriteCommandInput,
+} from '@aws-sdk/lib-dynamodb';
 import type { ControlRepository } from '../control-lambda.js';
 import type { AllocateStreamResult, Clock } from '../ports.js';
 import {
+  finalSegmentSchema,
   sessionSchema,
   uploadSegmentsResponseSchema,
+  type FinalSegment,
   type Session,
 } from '@live-transcription/contracts';
 
@@ -16,6 +33,8 @@ type Tables = { sessions: string; segments: string };
 
 const LIMIT = 4;
 const RECEIPT_SECONDS = 24 * 60 * 60;
+const FINAL_PREFIX = 'final#';
+const CREATE_RECEIPT_PREFIX = 'receipt#create#';
 const conflict = { status: 'STATE_CONFLICT' } as const;
 const missing = { status: 'NOT_FOUND' } as const;
 const ok = <T>(value: T) => ({ status: 'OK' as const, value });
@@ -26,8 +45,12 @@ function sessionKey(owner: string, id: string) {
   return { userId: owner, sessionKey: id };
 }
 
+function epochPrefix(id: string) {
+  return `epoch#${hash(id)}#`;
+}
+
 function epochKey(owner: string, id: string, epoch: number) {
-  return sessionKey(owner, `epoch#${hash(id)}#${epoch}`);
+  return sessionKey(owner, epochPrefix(id) + epoch);
 }
 
 function receiptKey(owner: string, operation: 'create' | 'save', id: string, key: string) {
@@ -139,7 +162,7 @@ export class DynamoControlRepository implements ControlRepository {
     for (let attempt = 0; attempt < LIMIT; attempt++) {
       const prior = await this.get(this.tables.sessions, receipt);
       if (typeof prior?.['expiresAt'] === 'number' && prior['expiresAt'] > time) {
-        if (prior['fingerprint'] !== fingerprint) return conflict;
+        if (prior['deleted'] === true || prior['fingerprint'] !== fingerprint) return conflict;
         const value = sessionSchema.parse(prior['response']);
         return (await this.owned(ownerId, value.sessionId)) ? ok(value) : missing;
       }
@@ -192,6 +215,231 @@ export class DynamoControlRepository implements ControlRepository {
     }
   }
 
+  async completeSession(ownerId: string, id: string, now: Date) {
+    try {
+      const { Attributes } = await this.client.send(
+        new UpdateCommand({
+          TableName: this.tables.sessions,
+          Key: sessionKey(ownerId, id),
+          ConditionExpression: '#kind = :session AND #state IN (:created, :streaming)',
+          UpdateExpression: 'SET #state = :completed, completedAt = :now, updatedAt = :now',
+          ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
+          ExpressionAttributeValues: {
+            ':session': 'SESSION',
+            ':created': 'CREATED',
+            ':streaming': 'STREAMING',
+            ':completed': 'COMPLETED',
+            ':now': now.toISOString(),
+          },
+          ReturnValues: 'ALL_NEW',
+        }),
+      );
+      return { ...ok(publicSession(Attributes ?? {})), exported: false };
+    } catch (error) {
+      if (errorName(error) !== 'ConditionalCheckFailedException') throw error;
+      const item = await this.get(this.tables.sessions, sessionKey(ownerId, id));
+      if (item?.['kind'] !== 'SESSION' || item['state'] === 'DELETING') return missing;
+      if (item['state'] !== 'COMPLETED') return conflict;
+      return { ...ok(publicSession(item)), exported: item['transcriptExported'] === true };
+    }
+  }
+
+  async readCompletedTranscript(ownerId: string, id: string) {
+    const session = await this.owned(ownerId, id);
+    if (session?.state !== 'COMPLETED') return missing;
+
+    const finals: FinalSegment[] = [];
+    let nextKey: QueryCommandInput['ExclusiveStartKey'];
+    do {
+      const page: QueryCommandOutput = await this.client.send(
+        new QueryCommand({
+          TableName: this.tables.segments,
+          KeyConditionExpression: 'sessionId = :id AND begins_with(segmentKey, :prefix)',
+          ExpressionAttributeValues: { ':id': id, ':prefix': FINAL_PREFIX },
+          ProjectionExpression: 'streamEpoch, resultId, startMs, endMs, #text',
+          ExpressionAttributeNames: { '#text': 'text' },
+          ConsistentRead: true,
+          ...(nextKey ? { ExclusiveStartKey: nextKey } : {}),
+        }),
+      );
+      for (const item of page.Items ?? []) finals.push(finalSegmentSchema.parse(item));
+      nextKey = page.LastEvaluatedKey;
+    } while (nextKey);
+
+    finals.sort(
+      (a, b) =>
+        a.streamEpoch - b.streamEpoch ||
+        a.startMs - b.startMs ||
+        Buffer.compare(Buffer.from(a.resultId), Buffer.from(b.resultId)),
+    );
+    return ok(finals.map(({ text }) => text).join('\n'));
+  }
+
+  async markTranscriptExported(ownerId: string, id: string): Promise<void> {
+    await this.client.send(
+      new UpdateCommand({
+        TableName: this.tables.sessions,
+        Key: sessionKey(ownerId, id),
+        ConditionExpression: '#kind = :session AND #state = :completed',
+        UpdateExpression: 'SET transcriptExported = :exported',
+        ExpressionAttributeNames: { '#state': 'state', '#kind': 'kind' },
+        ExpressionAttributeValues: {
+          ':session': 'SESSION',
+          ':completed': 'COMPLETED',
+          ':exported': true,
+        },
+      }),
+    );
+  }
+
+  async canExportTranscript(ownerId: string, id: string): Promise<boolean> {
+    return (await this.owned(ownerId, id))?.state === 'COMPLETED';
+  }
+
+  async markSessionDeleting(ownerId: string, id: string): Promise<boolean> {
+    const key = sessionKey(ownerId, id);
+    try {
+      await this.client.send(
+        new UpdateCommand({
+          TableName: this.tables.sessions,
+          Key: key,
+          ConditionExpression: '#kind = :session AND #state <> :deleting',
+          UpdateExpression: 'SET #state = :deleting',
+          ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
+          ExpressionAttributeValues: { ':session': 'SESSION', ':deleting': 'DELETING' },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (errorName(error) !== 'ConditionalCheckFailedException') throw error;
+      const item = await this.get(this.tables.sessions, key);
+      return item?.['kind'] === 'SESSION' && item['state'] === 'DELETING';
+    }
+  }
+
+  async deleteSessionRecords(ownerId: string, id: string): Promise<boolean> {
+    const key = sessionKey(ownerId, id);
+    const item = await this.get(this.tables.sessions, key);
+    if (item?.['kind'] !== 'SESSION' || item['state'] !== 'DELETING') return false;
+
+    await this.deletePrefixedItems(
+      this.tables.segments,
+      'sessionId',
+      id,
+      'segmentKey',
+      FINAL_PREFIX,
+    );
+    await this.deletePrefixedItems(
+      this.tables.sessions,
+      'userId',
+      ownerId,
+      'sessionKey',
+      epochPrefix(id),
+    );
+    await this.scrubCreateReceipts(ownerId, id);
+    try {
+      await this.client.send(
+        new DeleteCommand({
+          TableName: this.tables.sessions,
+          Key: key,
+          ConditionExpression: '#kind = :session AND #state = :deleting',
+          ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
+          ExpressionAttributeValues: { ':session': 'SESSION', ':deleting': 'DELETING' },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (errorName(error) !== 'ConditionalCheckFailedException') throw error;
+      return false;
+    }
+  }
+
+  private async deletePrefixedItems(
+    table: string,
+    partitionKey: 'sessionId' | 'userId',
+    id: string,
+    sortKey: 'segmentKey' | 'sessionKey',
+    prefix: string,
+  ): Promise<void> {
+    // Once DELETING is set, no new finals or epochs can be added. Clear the first page repeatedly.
+    while (true) {
+      const { Items } = await this.client.send(
+        new QueryCommand({
+          TableName: table,
+          KeyConditionExpression: '#pk = :id AND begins_with(#sk, :prefix)',
+          ProjectionExpression: '#sk',
+          ExpressionAttributeNames: { '#pk': partitionKey, '#sk': sortKey },
+          ExpressionAttributeValues: { ':id': id, ':prefix': prefix },
+          ConsistentRead: true,
+          Limit: 25,
+        }),
+      );
+      if (!Items?.length) return;
+      let requests: NonNullable<BatchWriteCommandInput['RequestItems']>[string] = Items.map(
+        (item) => {
+          const sortValue = item[sortKey];
+          if (typeof sortValue !== 'string') throw new Error('Invalid cleanup record key.');
+          return { DeleteRequest: { Key: { [partitionKey]: id, [sortKey]: sortValue } } };
+        },
+      );
+      for (let attempt = 0; ; attempt += 1) {
+        const result: BatchWriteCommandOutput = await this.client.send(
+          new BatchWriteCommand({ RequestItems: { [table]: requests } }),
+        );
+        requests = result.UnprocessedItems?.[table] ?? [];
+        if (requests.length === 0) break;
+        if (attempt + 1 >= LIMIT) throw new Error('DynamoDB did not delete all cleanup records.');
+        await setTimeout(20 * 2 ** attempt);
+      }
+    }
+  }
+
+  private async scrubCreateReceipts(ownerId: string, id: string): Promise<void> {
+    let nextKey: QueryCommandInput['ExclusiveStartKey'];
+    do {
+      const page: QueryCommandOutput = await this.client.send(
+        new QueryCommand({
+          TableName: this.tables.sessions,
+          KeyConditionExpression: 'userId = :owner AND begins_with(sessionKey, :prefix)',
+          FilterExpression: '#response.sessionId = :id',
+          ProjectionExpression: 'sessionKey',
+          ExpressionAttributeNames: { '#response': 'response' },
+          ExpressionAttributeValues: {
+            ':owner': ownerId,
+            ':prefix': CREATE_RECEIPT_PREFIX,
+            ':id': id,
+          },
+          ConsistentRead: true,
+          ...(nextKey ? { ExclusiveStartKey: nextKey } : {}),
+        }),
+      );
+      for (const row of page.Items ?? []) {
+        const receipt = row['sessionKey'];
+        if (typeof receipt !== 'string') throw new Error('Invalid create receipt key.');
+        try {
+          await this.client.send(
+            new UpdateCommand({
+              TableName: this.tables.sessions,
+              Key: { userId: ownerId, sessionKey: receipt },
+              ConditionExpression: '#response.sessionId = :id',
+              UpdateExpression: 'SET #deleted = :deleted REMOVE #response, #fingerprint',
+              ExpressionAttributeNames: {
+                '#deleted': 'deleted',
+                '#response': 'response',
+                '#fingerprint': 'fingerprint',
+              },
+              ExpressionAttributeValues: { ':deleted': true, ':id': id },
+            }),
+          );
+        } catch (error) {
+          // The receipt can expire or be replaced while cleanup runs.
+          if (errorName(error) !== 'ConditionalCheckFailedException') throw error;
+        }
+      }
+      nextKey = page.LastEvaluatedKey;
+    } while (nextKey);
+  }
+
   async recordIssuance(ownerId: string, id: string, epoch: number) {
     for (let attempt = 0; attempt < LIMIT; attempt++) {
       if (
@@ -230,7 +478,10 @@ export class DynamoControlRepository implements ControlRepository {
     const receipt = receiptKey(ownerId, 'save', sessionId, key);
     const finals = segments.map((segment) => ({
       segment,
-      key: { sessionId, segmentKey: `final#${segment.streamEpoch}#${hash(segment.resultId)}` },
+      key: {
+        sessionId,
+        segmentKey: `${FINAL_PREFIX}${segment.streamEpoch}#${hash(segment.resultId)}`,
+      },
       fingerprint: hash([segment.startMs, segment.endMs, segment.text]),
     }));
     const fingerprint = hash(finals.map(({ key, fingerprint }) => [key.segmentKey, fingerprint]));

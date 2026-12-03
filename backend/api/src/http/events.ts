@@ -5,6 +5,8 @@
  * validated.
  */
 export interface ApiGatewayEvent {
+  readonly routeKey?: string;
+  readonly headers?: Readonly<Record<string, string | undefined>> | null;
   readonly requestContext?: {
     readonly authorizer?: {
       readonly jwt?: {

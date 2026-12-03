@@ -19,10 +19,12 @@ import type {
 import type { ControlRepository } from '../control-lambda.js';
 import type { AllocateStreamResult, Clock } from '../ports.js';
 import {
-  finalSegmentSchema,
+  savedSegmentSchema,
   sessionSchema,
   uploadSegmentsResponseSchema,
-  type FinalSegment,
+  type GetSessionQuery,
+  type ListSessionsQuery,
+  type SavedSegment,
   type Session,
 } from '@live-transcription/contracts';
 
@@ -37,9 +39,29 @@ const FINAL_PREFIX = 'final#';
 const CREATE_RECEIPT_PREFIX = 'receipt#create#';
 const conflict = { status: 'STATE_CONFLICT' } as const;
 const missing = { status: 'NOT_FOUND' } as const;
+const invalid = { status: 'INVALID_INPUT' } as const;
 const ok = <T>(value: T) => ({ status: 'OK' as const, value });
 const nowSeconds = (now: Date) => Math.floor(now.getTime() / 1000);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function historyPage<T>(
+  records: T[],
+  query: { limit: number; cursor?: string | undefined },
+  cursorFor: (record: T) => string,
+) {
+  const anchor =
+    query.cursor === undefined
+      ? -1
+      : records.findIndex((record) => cursorFor(record) === query.cursor);
+  if (query.cursor !== undefined && anchor === -1) return invalid;
+  const items = records.slice(anchor + 1, anchor + 1 + query.limit);
+  const last = items.at(-1);
+  return ok(
+    last !== undefined && anchor + 1 + items.length < records.length
+      ? { items, nextCursor: cursorFor(last) }
+      : { items },
+  );
+}
 
 function sessionKey(owner: string, id: string) {
   return { userId: owner, sessionKey: id };
@@ -244,11 +266,59 @@ export class DynamoControlRepository implements ControlRepository {
     }
   }
 
+  async listSessions(ownerId: string, query: ListSessionsQuery) {
+    const sessions: Session[] = [];
+    let nextKey: QueryCommandInput['ExclusiveStartKey'];
+    do {
+      const page: QueryCommandOutput = await this.client.send(
+        new QueryCommand({
+          TableName: this.tables.sessions,
+          KeyConditionExpression: 'userId = :owner',
+          FilterExpression: '#kind = :session AND #state <> :deleting',
+          ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
+          ExpressionAttributeValues: {
+            ':owner': ownerId,
+            ':session': 'SESSION',
+            ':deleting': 'DELETING',
+          },
+          ConsistentRead: true,
+          ...(nextKey ? { ExclusiveStartKey: nextKey } : {}),
+        }),
+      );
+      for (const item of page.Items ?? []) sessions.push(publicSession(item));
+      nextKey = page.LastEvaluatedKey;
+    } while (nextKey);
+    // UUID sort keys do not order sessions by time. Order the owner's records before paging.
+    sessions.sort(
+      (a, b) =>
+        Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.sessionId.localeCompare(b.sessionId),
+    );
+    return historyPage(sessions, query, ({ sessionId }) =>
+      hash(['history-list', ownerId, sessionId]),
+    );
+  }
+
+  async getSession(ownerId: string, id: string, query: GetSessionQuery) {
+    if (!(await this.owned(ownerId, id))) return missing;
+    const finals = await this.readFinals(id);
+    // A delete can hide the session while its segment pages are being read.
+    const session = await this.owned(ownerId, id);
+    if (!session) return missing;
+    const page = historyPage(finals, query, ({ streamEpoch, resultId }) =>
+      hash(['history-detail', ownerId, id, streamEpoch, resultId]),
+    );
+    return page.status === 'OK' ? ok({ ...session, segments: page.value }) : page;
+  }
+
   async readCompletedTranscript(ownerId: string, id: string) {
     const session = await this.owned(ownerId, id);
     if (session?.state !== 'COMPLETED') return missing;
+    const finals = await this.readFinals(id);
+    return ok(finals.map(({ text }) => text).join('\n'));
+  }
 
-    const finals: FinalSegment[] = [];
+  private async readFinals(id: string): Promise<SavedSegment[]> {
+    const finals: SavedSegment[] = [];
     let nextKey: QueryCommandInput['ExclusiveStartKey'];
     do {
       const page: QueryCommandOutput = await this.client.send(
@@ -256,13 +326,13 @@ export class DynamoControlRepository implements ControlRepository {
           TableName: this.tables.segments,
           KeyConditionExpression: 'sessionId = :id AND begins_with(segmentKey, :prefix)',
           ExpressionAttributeValues: { ':id': id, ':prefix': FINAL_PREFIX },
-          ProjectionExpression: 'streamEpoch, resultId, startMs, endMs, #text',
+          ProjectionExpression: 'streamEpoch, resultId, startMs, endMs, #text, provenance',
           ExpressionAttributeNames: { '#text': 'text' },
           ConsistentRead: true,
           ...(nextKey ? { ExclusiveStartKey: nextKey } : {}),
         }),
       );
-      for (const item of page.Items ?? []) finals.push(finalSegmentSchema.parse(item));
+      for (const item of page.Items ?? []) finals.push(savedSegmentSchema.parse(item));
       nextKey = page.LastEvaluatedKey;
     } while (nextKey);
 
@@ -272,7 +342,7 @@ export class DynamoControlRepository implements ControlRepository {
         a.startMs - b.startMs ||
         Buffer.compare(Buffer.from(a.resultId), Buffer.from(b.resultId)),
     );
-    return ok(finals.map(({ text }) => text).join('\n'));
+    return finals;
   }
 
   async markTranscriptExported(ownerId: string, id: string): Promise<void> {

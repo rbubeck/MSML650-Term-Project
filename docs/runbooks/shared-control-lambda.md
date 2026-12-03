@@ -30,6 +30,8 @@ Lambda supplies `AWS_REGION` and runtime credentials. The new entry point does n
 3. In the control HTTP API, attach `POST /v1/sessions`, `POST /v1/sessions/{sessionId}/stream-url`, and `POST /v1/sessions/{sessionId}/segments` to the shared function with proxy payload version 2.0. Attach the verified Cognito JWT authorizer to each route. Verify the Lambda resource policy allows calls from all three routes on the intended API and stage.
 4. Allow the approved frontend HTTPS origin, `POST`, and `authorization`, `content-type`, and `idempotency-key` in API Gateway CORS. Deploy to the intended stage if auto-deploy is off. Keep request bodies, bearer tokens, and signed URLs out of logs.
 
+For History, add `GET /v1/sessions` and `GET /v1/sessions/{sessionId}` to the same Lambda integration and Cognito authorizer. Grant the API route-scoped Lambda invoke permission for both paths, allow `GET` in the frontend's CORS methods, and verify the Lambda execution role allows `dynamodb:Query` on Sessions and Segments. Deploy the AWS-mode frontend with the same control API stage URL.
+
 ## Verify the integrated backend
 
 Use a confirmed Cognito test account and its **access token** in the `Authorization: Bearer …` header. Use the stage invoke URL as the base. Keep credentials and signed URLs out of shell history, logs, and shared evidence.

@@ -41,7 +41,17 @@ function fixture() {
         return { Item: items.get(key(TableName ?? '', Key ?? {})) };
       }
       if (command instanceof QueryCommand) {
-        const { ExpressionAttributeValues, ExclusiveStartKey } = command.input;
+        const { TableName, ExpressionAttributeValues, ExclusiveStartKey } = command.input;
+        if (TableName === 'sessions') {
+          return {
+            Items: [...items.values()].filter(
+              (row) =>
+                row['userId'] === ExpressionAttributeValues?.[':owner'] &&
+                row['kind'] === 'SESSION' &&
+                row['state'] !== 'DELETING',
+            ),
+          };
+        }
         const finals = [...items.values()].filter(
           (item) =>
             item['sessionId'] === ExpressionAttributeValues?.[':id'] &&
@@ -53,9 +63,10 @@ function fixture() {
           : 0;
         const row = finals[index];
         if (!row) return { Items: [] };
-        const { streamEpoch, resultId, startMs, endMs, text, sessionId, segmentKey } = row;
+        const { streamEpoch, resultId, startMs, endMs, text, provenance, sessionId, segmentKey } =
+          row;
         return {
-          Items: [{ streamEpoch, resultId, startMs, endMs, text }],
+          Items: [{ streamEpoch, resultId, startMs, endMs, text, provenance }],
           ...(index + 1 < finals.length ? { LastEvaluatedKey: { sessionId, segmentKey } } : {}),
         };
       }
@@ -140,10 +151,40 @@ function fixture() {
   const setTime = (time: Date) => {
     currentTime = time;
   };
-  return { call, create, upload, send, sign, transactions, setTime, writeTranscript };
+  const history = (routeKey: string, owner: string, query: Record<string, string> = {}) =>
+    handler({
+      routeKey,
+      pathParameters: { sessionId: id },
+      queryStringParameters: query,
+      requestContext: { authorizer: { jwt: { claims: { sub: owner, token_use: 'access' } } } },
+    });
+  return { call, create, upload, send, sign, transactions, setTime, writeTranscript, history };
 }
 
 describe('durable shared Lambda', () => {
+  it('pages saved history in transcript order and limits it to the owner', async () => {
+    const f = fixture();
+    await f.create();
+    await f.call(signRoute);
+    await f.call(signRoute);
+    await f.upload([
+      { ...final, streamEpoch: 2, text: 'Second' },
+      { ...final, text: 'First' },
+    ]);
+    const list = 'GET /v1/sessions';
+    const detail = 'GET /v1/sessions/{sessionId}';
+    expect(JSON.parse((await f.history(list, 'owner')).body).items).toHaveLength(1);
+    expect(JSON.parse((await f.history(list, 'other')).body).items).toEqual([]);
+    expect((await f.history(detail, 'other')).statusCode).toBe(404);
+    const first = await f.history(detail, 'owner', { limit: '1' });
+    expect(first.statusCode).toBe(200);
+    const { segments } = JSON.parse(first.body);
+    expect(segments.items).toMatchObject([{ text: 'First', provenance: 'client-uploaded' }]);
+    const next = await f.history(detail, 'owner', { limit: '1', cursor: segments.nextCursor });
+    expect(JSON.parse(next.body).segments.items).toMatchObject([{ text: 'Second' }]);
+    expect((await f.history(list, 'owner', { cursor: segments.nextCursor })).statusCode).toBe(400);
+  });
+
   it('completes an owned session once and closes it to new streaming and saves', async () => {
     const f = fixture();
     await f.create();

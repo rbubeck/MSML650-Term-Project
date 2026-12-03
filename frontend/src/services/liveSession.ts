@@ -39,6 +39,10 @@ export class LiveSession {
     return [...this.finals.values()].some(({ phase }) => phase !== 'save-acknowledged');
   }
 
+  get createdSessionId(): string | undefined {
+    return this.sessionId;
+  }
+
   saveFinal(segment: FinalSegment, report: PendingFinal['report']): void {
     const identity = `${segment.streamEpoch}:${segment.resultId}`;
     if (this.finals.has(identity)) return;

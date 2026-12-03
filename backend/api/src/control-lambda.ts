@@ -6,13 +6,21 @@ import {
   completeSessionRequestSchema,
   completeSessionResponseSchema,
   createSessionRequestSchema,
+  getSessionQuerySchema,
+  listSessionsQuerySchema,
+  sessionDetailSchema,
   sessionIdSchema,
+  sessionPageSchema,
   sessionSchema,
   uploadSegmentsRequestSchema,
   uploadSegmentsResponseSchema,
   type CreateSessionRequest,
   type FinalSegment,
+  type GetSessionQuery,
+  type ListSessionsQuery,
   type Session,
+  type SessionDetail,
+  type SessionPage,
   type UploadSegmentsResponse,
 } from '@live-transcription/contracts';
 import { createTranscribeUrlSigner, lambdaRuntimeCredentials } from './aws/transcribe-signer.js';
@@ -26,8 +34,15 @@ import type { SessionRepository } from './ports.js';
 import { createStreamUrlHandler, type StreamUrlHandlerDependencies } from './routes/stream-url.js';
 
 type Failure = { status: 'NOT_FOUND' | 'STATE_CONFLICT' };
+type HistoryResult<T> = { status: 'OK'; value: T } | { status: 'NOT_FOUND' | 'INVALID_INPUT' };
 
 export interface ControlRepository extends SessionRepository {
+  listSessions(ownerId: string, query: ListSessionsQuery): Promise<HistoryResult<SessionPage>>;
+  getSession(
+    ownerId: string,
+    sessionId: string,
+    query: GetSessionQuery,
+  ): Promise<HistoryResult<SessionDetail>>;
   recordIssuance: NonNullable<StreamUrlHandlerDependencies['recordIssuance']>;
   createSession(input: {
     ownerId: string;
@@ -63,6 +78,8 @@ const SIGN = 'POST /v1/sessions/{sessionId}/stream-url';
 const SAVE = 'POST /v1/sessions/{sessionId}/segments';
 const COMPLETE = 'POST /v1/sessions/{sessionId}/complete';
 const DELETE = 'DELETE /v1/sessions/{sessionId}';
+const LIST = 'GET /v1/sessions';
+const GET = 'GET /v1/sessions/{sessionId}';
 const MAX_BODY_BYTES = 384 * 1024;
 
 function parseBody(event: ApiGatewayEvent): unknown {
@@ -100,13 +117,32 @@ export function createControlLambda(
       event.routeKey !== CREATE &&
       event.routeKey !== SAVE &&
       event.routeKey !== COMPLETE &&
-      event.routeKey !== DELETE
+      event.routeKey !== DELETE &&
+      event.routeKey !== LIST &&
+      event.routeKey !== GET
     ) {
       return errorResponse('NOT_FOUND', 'Route not found.');
     }
     const identity = identityFromEvent(event);
     if (!identity) return errorResponse('UNAUTHORIZED');
     try {
+      if (event.routeKey === LIST) {
+        const query = listSessionsQuerySchema.safeParse(event.queryStringParameters ?? {});
+        if (!query.success) return errorResponse('INVALID_INPUT');
+        const result = await repository.listSessions(identity.ownerId, query.data);
+        return result.status === 'OK'
+          ? jsonResponse(200, sessionPageSchema.parse(result.value))
+          : errorResponse(result.status);
+      }
+      if (event.routeKey === GET) {
+        const session = sessionIdSchema.safeParse(event.pathParameters?.['sessionId']);
+        const query = getSessionQuerySchema.safeParse(event.queryStringParameters ?? {});
+        if (!session.success || !query.success) return errorResponse('INVALID_INPUT');
+        const result = await repository.getSession(identity.ownerId, session.data, query.data);
+        return result.status === 'OK'
+          ? jsonResponse(200, sessionDetailSchema.parse(result.value))
+          : errorResponse(result.status);
+      }
       if (event.routeKey === DELETE) {
         const session = sessionIdSchema.safeParse(event.pathParameters?.['sessionId']);
         if (!session.success || event.body) return errorResponse('INVALID_INPUT');

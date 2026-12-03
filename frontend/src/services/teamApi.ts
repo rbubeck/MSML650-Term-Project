@@ -1,10 +1,14 @@
 import {
   createSessionRequestSchema,
+  sessionDetailSchema,
+  sessionPageSchema,
   sessionSchema,
   streamUrlResponseSchema,
   uploadSegmentsRequestSchema,
   uploadSegmentsResponseSchema,
   type CreateSessionRequest,
+  type SessionDetail,
+  type SessionPage,
   type StreamUrlResponse,
   type UploadSegmentsRequest,
 } from '@live-transcription/contracts';
@@ -47,11 +51,23 @@ export class TeamApi {
     return (await response.json()) as unknown;
   }
 
-  listSessions(): Promise<unknown> {
-    return this.request('GET', '/v1/sessions');
+  async listSessions(cursor?: string): Promise<SessionPage> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    const page = sessionPageSchema.safeParse(await this.request('GET', `/v1/sessions${query}`));
+    if (!page.success) throw new Error('The session history response was invalid.');
+    return page.data;
   }
-  getSession(sessionId: string): Promise<unknown> {
-    return this.request('GET', `/v1/sessions/${encodeURIComponent(sessionId)}`);
+  async getSession(sessionId: string, cursor?: string): Promise<SessionDetail> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    const response = await this.request(
+      'GET',
+      `/v1/sessions/${encodeURIComponent(sessionId)}${query}`,
+    );
+    const detail = sessionDetailSchema.safeParse(response);
+    if (!detail.success || detail.data.sessionId !== sessionId) {
+      throw new Error('The transcript history response was invalid.');
+    }
+    return detail.data;
   }
   async createSession(body: CreateSessionRequest, key: string) {
     const response = await this.request(

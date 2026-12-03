@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { S3Client } from '@aws-sdk/client-s3';
 import {
+  completeSessionRequestSchema,
+  completeSessionResponseSchema,
   createSessionRequestSchema,
   sessionIdSchema,
   sessionSchema,
@@ -14,6 +17,7 @@ import {
 } from '@live-transcription/contracts';
 import { createTranscribeUrlSigner, lambdaRuntimeCredentials } from './aws/transcribe-signer.js';
 import { DynamoControlRepository } from './aws/dynamo-control-repository.js';
+import { createS3TranscriptStore, type TranscriptStore } from './aws/s3-transcript-store.js';
 import { validateStreamUrlConfig } from './config.js';
 import type { ApiGatewayEvent, ApiGatewayResult } from './http/events.js';
 import { identityFromEvent } from './http/identity.js';
@@ -39,11 +43,26 @@ export interface ControlRepository extends SessionRepository {
     segments: FinalSegment[];
     now: Date;
   }): Promise<{ status: 'OK'; value: UploadSegmentsResponse } | Failure>;
+  completeSession(
+    ownerId: string,
+    sessionId: string,
+    now: Date,
+  ): Promise<{ status: 'OK'; value: Session; exported: boolean } | Failure>;
+  readCompletedTranscript(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ status: 'OK'; value: string } | { status: 'NOT_FOUND' }>;
+  markTranscriptExported(ownerId: string, sessionId: string): Promise<void>;
+  canExportTranscript(ownerId: string, sessionId: string): Promise<boolean>;
+  markSessionDeleting(ownerId: string, sessionId: string): Promise<boolean>;
+  deleteSessionRecords(ownerId: string, sessionId: string): Promise<boolean>;
 }
 
 const CREATE = 'POST /v1/sessions';
 const SIGN = 'POST /v1/sessions/{sessionId}/stream-url';
 const SAVE = 'POST /v1/sessions/{sessionId}/segments';
+const COMPLETE = 'POST /v1/sessions/{sessionId}/complete';
+const DELETE = 'DELETE /v1/sessions/{sessionId}';
 const MAX_BODY_BYTES = 384 * 1024;
 
 function parseBody(event: ApiGatewayEvent): unknown {
@@ -65,9 +84,10 @@ export function createControlLambda(
   > & {
     repository: ControlRepository;
     newId?: () => string;
+    transcripts?: TranscriptStore;
   },
 ) {
-  const { repository, config, clock, newId = randomUUID } = options;
+  const { repository, config, clock, newId = randomUUID, transcripts } = options;
   const streamUrl = createStreamUrlHandler({
     ...options,
     recordIssuance: (ownerId, sessionId, epoch) =>
@@ -76,18 +96,80 @@ export function createControlLambda(
 
   return async (event: ApiGatewayEvent): Promise<ApiGatewayResult> => {
     if (event.routeKey === SIGN) return streamUrl(event);
-    if (event.routeKey !== CREATE && event.routeKey !== SAVE) {
+    if (
+      event.routeKey !== CREATE &&
+      event.routeKey !== SAVE &&
+      event.routeKey !== COMPLETE &&
+      event.routeKey !== DELETE
+    ) {
       return errorResponse('NOT_FOUND', 'Route not found.');
     }
     const identity = identityFromEvent(event);
     if (!identity) return errorResponse('UNAUTHORIZED');
-    const keys = Object.entries(event.headers ?? {}).filter(
-      ([name]) => name.toLowerCase() === 'idempotency-key',
-    );
-    const key = keys.length === 1 ? keys[0]?.[1] : undefined;
-    if (!key || !/^[A-Za-z0-9._-]{1,128}$/.test(key)) return errorResponse('INVALID_INPUT');
-
     try {
+      if (event.routeKey === DELETE) {
+        const session = sessionIdSchema.safeParse(event.pathParameters?.['sessionId']);
+        if (!session.success || event.body) return errorResponse('INVALID_INPUT');
+        if (!transcripts)
+          return errorResponse('INTERNAL_ERROR', 'Transcript storage is unavailable.');
+        if (!(await repository.markSessionDeleting(identity.ownerId, session.data))) {
+          return errorResponse('NOT_FOUND');
+        }
+        try {
+          await transcripts.remove(session.data);
+          const removed = await repository.deleteSessionRecords(identity.ownerId, session.data);
+          if (!removed) return errorResponse('NOT_FOUND');
+          return { statusCode: 204, body: '', headers: { 'Cache-Control': 'no-store' } };
+        } catch {
+          return errorResponse('INTERNAL_ERROR', 'Could not delete the session. Retry Delete.');
+        }
+      }
+      if (event.routeKey === COMPLETE) {
+        const session = sessionIdSchema.safeParse(event.pathParameters?.['sessionId']);
+        const request = completeSessionRequestSchema.safeParse(event.body ? parseBody(event) : {});
+        if (!session.success || !request.success) return errorResponse('INVALID_INPUT');
+        if (!transcripts)
+          return errorResponse('INTERNAL_ERROR', 'Transcript export is unavailable.');
+        const result = await repository.completeSession(
+          identity.ownerId,
+          session.data,
+          clock.now(),
+        );
+        if (result.status === 'OK') {
+          if (!result.exported) {
+            const transcript = await repository.readCompletedTranscript(
+              identity.ownerId,
+              session.data,
+            );
+            if (transcript.status === 'NOT_FOUND') return errorResponse('NOT_FOUND');
+            try {
+              const written = await transcripts.write(session.data, transcript.value, () =>
+                repository.canExportTranscript(identity.ownerId, session.data),
+              );
+              if (!written) return errorResponse('NOT_FOUND');
+              await repository.markTranscriptExported(identity.ownerId, session.data);
+            } catch {
+              return errorResponse(
+                'INTERNAL_ERROR',
+                'Could not save the transcript. Retry Finish.',
+              );
+            }
+          }
+          return jsonResponse(200, completeSessionResponseSchema.parse(result.value));
+        }
+        return result.status === 'NOT_FOUND'
+          ? errorResponse('NOT_FOUND')
+          : errorResponse(
+              'STATE_CONFLICT',
+              'The session cannot be completed in its current state.',
+            );
+      }
+
+      const keys = Object.entries(event.headers ?? {}).filter(
+        ([name]) => name.toLowerCase() === 'idempotency-key',
+      );
+      const key = keys.length === 1 ? keys[0]?.[1] : undefined;
+      if (!key || !/^[A-Za-z0-9._-]{1,128}$/.test(key)) return errorResponse('INVALID_INPUT');
       const body = parseBody(event);
       const now = clock.now();
       if (event.routeKey === CREATE) {
@@ -156,6 +238,7 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
           .map((s) => s.trim()),
       });
       const clock = { now: () => new Date() };
+      const bucket = env['TRANSCRIPTS_BUCKET']?.trim();
       runtime = createControlLambda({
         repository: new DynamoControlRepository(
           DynamoDBDocumentClient.from(new DynamoDBClient({})),
@@ -168,6 +251,7 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
         config,
         clock,
         signer: createTranscribeUrlSigner(lambdaRuntimeCredentials(env)),
+        ...(bucket ? { transcripts: createS3TranscriptStore(new S3Client({}), bucket) } : {}),
       });
     }
     return await runtime(event);

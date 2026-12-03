@@ -82,6 +82,10 @@ The browser calls completion only after sending the provider end frame and settl
 
 History returns only owner-checked, acknowledged finals with `client-uploaded` provenance. Partials never appear.
 
+With transcript export enabled, completion returns the same session response after the S3 object and export marker are saved. If export fails, the API returns `500 INTERNAL_ERROR`. Calling completion again resumes the export for the same closed session and preserves its original `completedAt`. See [ADR-014](docs/adr/014-transcript-export.md).
+
+Delete hides the session immediately and returns `204` after the transcript file and session records are removed. If cleanup fails, the owner can retry the same DELETE. Later DELETEs after successful cleanup return `404`. An unexpired create key for the deleted session returns `409` until its original expiry.
+
 ## Deferred contracts
 
 There are no Phase 1 routes for recorded files, S3 exports, summaries, action items, translations, raw audio, shared sessions, or arbitrary user-profile data. Adding them requires a later ADR and contract update.

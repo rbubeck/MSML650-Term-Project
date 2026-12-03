@@ -45,6 +45,7 @@ import {
 import { createFakeTranscribeTransport } from './services/fakeTranscribeSocket';
 import type { CaptionPhase, CaptionView } from './lib/viewModels';
 import { ContinuousTranscript } from './components/ContinuousTranscript';
+import { CloudHistory } from './components/CloudHistory';
 import { exportDemoTranscript, MockSessionStore } from './services/mockSessions';
 import { TeamApi } from './services/teamApi';
 import { LiveSession } from './services/liveSession';
@@ -457,7 +458,10 @@ export function App() {
   }, []);
 
   function navigateTo(nextPage: Page): void {
-    if (nextPage !== 'live' && (micRef.current || cloudSessionRef.current?.hasUnsavedFinals)) {
+    if (
+      nextPage !== 'live' &&
+      (micStatus === 'requesting' || micRef.current || cloudSessionRef.current?.hasUnsavedFinals)
+    ) {
       setToast('Finalize the active transcript before leaving this session.');
       return;
     }
@@ -476,7 +480,7 @@ export function App() {
   }
 
   function newSession() {
-    if (micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
+    if (micStatus === 'requesting' || micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before creating another session.');
       return;
     }
@@ -700,14 +704,26 @@ export function App() {
       }
       cloudStopped.current = true;
       await liveSession?.settle();
-      setMicStatus('idle');
       setMicInputLevel(0);
       setSystemInputLevel(0);
-      if (liveSession?.hasUnsavedFinals)
+      if (liveSession?.hasUnsavedFinals) {
         setMicError('Some finals failed to save. Retry them below.');
-      else if (stopFailed)
+      } else if (stopFailed) {
         setMicError('The stream ended unexpectedly. Some audio may not have returned as text.');
-      else setToast('Recording stopped. Final text was saved as it was acknowledged.');
+      } else if (liveSession?.createdSessionId) {
+        try {
+          const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
+          await api.completeSession(liveSession.createdSessionId, {});
+          cloudSessionRef.current = null;
+          setSelectedId(liveSession.createdSessionId);
+          setLiveDemoCaptions([]);
+          setToast('Transcript saved.');
+          setPage('history');
+        } catch {
+          setMicError('Recording stopped. Retry Finish to complete the transcript export.');
+        }
+      }
+      setMicStatus('idle');
       return;
     }
     try {
@@ -791,7 +807,6 @@ export function App() {
     setApiHealth('checking');
     try {
       const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
-      // Response deliberately remains unknown until shared Zod application schemas exist.
       await api.listSessions();
       setApiHealth('reachable');
     } catch {
@@ -800,13 +815,14 @@ export function App() {
   }
 
   async function logout() {
-    if (micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
+    if (micStatus === 'requesting' || micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before signing out.');
       return;
     }
     if (config.mode === 'aws') await cognitoAuth.logout();
     cloudSessionRef.current = null;
     cloudStopped.current = false;
+    if (config.mode === 'aws') setSelectedId('');
     setLiveDemoCaptions([]);
     setMicStatus('idle');
     setMicError('');
@@ -1222,7 +1238,7 @@ export function App() {
                 <footer className="live-workspace-footer">
                   <span>
                     {config.mode === 'aws'
-                      ? 'Final text is saved as it arrives. Stop ends audio capture.'
+                      ? 'Final text is saved as it arrives. Stop completes the transcript.'
                       : 'Finish saves the transcript to the local demo history.'}
                   </span>
                   {config.mode === 'aws' &&
@@ -1242,12 +1258,24 @@ export function App() {
                       <Sparkles size={14} /> Preview formatting
                     </button>
                   )}
+                  {config.mode === 'aws' &&
+                    cloudStopped.current &&
+                    cloudSessionRef.current?.createdSessionId &&
+                    !cloudSessionRef.current.hasUnsavedFinals &&
+                    micStatus !== 'requesting' && (
+                      <button className="secondary small" onClick={() => void finishSession()}>
+                        Retry Finish
+                      </button>
+                    )}
                 </footer>
               </section>
             </>
           )}
 
-          {page === 'history' && (
+          {page === 'history' && config.mode === 'aws' && (
+            <CloudHistory key={account.label} initialSessionId={selectedId} />
+          )}
+          {page === 'history' && config.mode === 'mock' && (
             <>
               <div className="page-heading">
                 <div>
@@ -1257,9 +1285,7 @@ export function App() {
                 </div>
                 <span className="pill">
                   <FileText size={15} />
-                  {config.mode === 'mock'
-                    ? `${sessions.length} demo sessions`
-                    : 'Integration pending'}
+                  {sessions.length} demo sessions
                 </span>
               </div>
               <div className="history-layout">
@@ -1329,7 +1355,6 @@ export function App() {
                             className="icon-button"
                             aria-label="Rename transcript"
                             title="Rename"
-                            disabled={config.mode === 'aws'}
                             onClick={() => {
                               setNewTitle(session.title);
                               setRenaming(true);
@@ -1341,7 +1366,6 @@ export function App() {
                             className="icon-button"
                             aria-label="Download transcript"
                             title="Export TXT"
-                            disabled={config.mode === 'aws'}
                             onClick={() => exportDemoTranscript(session)}
                           >
                             <Download size={17} />
@@ -1350,7 +1374,6 @@ export function App() {
                             className="icon-button danger-outline"
                             aria-label="Delete transcript"
                             title="Delete"
-                            disabled={config.mode === 'aws'}
                             onClick={() => deleteSession(session.id)}
                           >
                             <Trash2 size={17} />
@@ -1374,7 +1397,7 @@ export function App() {
                             captions={session.captions.filter(
                               (caption) => caption.phase === 'save-acknowledged',
                             )}
-                            simulated={config.mode === 'mock'}
+                            simulated
                             context="history"
                           />
                         ) : (

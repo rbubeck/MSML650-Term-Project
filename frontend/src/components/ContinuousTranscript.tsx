@@ -38,13 +38,13 @@ export function ContinuousTranscript({
 
   useEffect(() => {
     const scroller = scrollRef.current;
-    if (!scroller || !followLatest) return;
+    if (!scroller || !followLatest || context === 'history') return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [captions, active, followLatest]);
+  }, [captions, active, context, followLatest]);
 
   const updateFollowState = (): void => {
     const scroller = scrollRef.current;
-    if (!scroller) return;
+    if (!scroller || context === 'history') return;
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     setFollowLatest(distanceFromBottom < 48);
   };
@@ -80,18 +80,16 @@ export function ContinuousTranscript({
           <div className="transcript-document-body">
             {blocks.map((block, index) => (
               <div className="transcript-document-block" key={block.key}>
-              <div className="transcript-speaker-heading">
-                <strong>{block.speaker}</strong>
-                <span>{formatClock(block.startMs)}</span>
-              </div>
+                <div className="transcript-speaker-heading">
+                  <strong>{block.speaker}</strong>
+                  <span>{formatClock(block.startMs)}</span>
+                </div>
 
-
-                {index > 0 &&
-                  blocks[index - 1]?.streamEpoch !== block.streamEpoch && (
-                    <div className="transcript-resume-divider">
-                      <span>Resumed {formatClock(block.startMs)}</span>
-                    </div>
-                  )}
+                {index > 0 && blocks[index - 1]?.streamEpoch !== block.streamEpoch && (
+                  <div className="transcript-resume-divider">
+                    <span>Resumed {formatClock(block.startMs)}</span>
+                  </div>
+                )}
                 <p>
                   {block.finalText && <span>{block.finalText}</span>}
                   {block.partialText && (

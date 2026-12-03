@@ -1,4 +1,3 @@
-
 import { Amplify } from 'aws-amplify';
 import {
   confirmResetPassword,
@@ -67,9 +66,7 @@ export const cognitoAuth = {
     });
 
     if (!result.isSignedIn) {
-      throw new Error(
-        'Additional sign-in step required; ask your team to configure the flow.',
-      );
+      throw new Error('Additional sign-in step required; ask your team to configure the flow.');
     }
 
     return {
@@ -116,11 +113,7 @@ export const cognitoAuth = {
   /**
    * Confirm the reset using the verification code and new password.
    */
-  async confirmForgotPassword(
-    email: string,
-    code: string,
-    newPassword: string,
-  ): Promise<void> {
+  async confirmForgotPassword(email: string, code: string, newPassword: string): Promise<void> {
     configure();
 
     await confirmResetPassword({

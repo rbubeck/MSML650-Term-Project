@@ -1,0 +1,81 @@
+.cloud-history .history-items {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+}
+
+.cloud-history .history-item {
+  padding: 12px;
+}
+
+.cloud-history .history-icon {
+  flex: none;
+}
+
+.cloud-history .history-label strong {
+  font-size: 13px;
+}
+
+.cloud-history .history-label small {
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.cloud-history .history-item:focus-visible {
+  outline: 2px solid #aaa2ff;
+  outline-offset: -2px;
+}
+
+.cloud-history-heading {
+  flex: none;
+  padding: 22px clamp(18px, 3vw, 36px);
+  border-bottom: 1px solid #28374f;
+}
+
+.cloud-history-heading h2 {
+  margin: 0 0 6px;
+  font-size: clamp(19px, 2vw, 25px);
+  overflow-wrap: anywhere;
+}
+
+.cloud-history-heading p {
+  margin: 0;
+  color: #94a6bf;
+  font-size: 12px;
+}
+
+.cloud-history-reader {
+  flex: 1;
+  min-height: 0;
+}
+
+.cloud-history-reader .transcript-document {
+  display: block;
+  max-width: 76ch;
+  min-height: 0;
+  padding: 24px clamp(18px, 3vw, 36px);
+}
+
+.cloud-history-reader .transcript-document-meta {
+  display: none;
+}
+
+.cloud-history .history-detail > .padded-muted,
+.cloud-history-action {
+  margin: 12px clamp(18px, 3vw, 36px);
+}
+
+.cloud-history .history-detail > .padded-muted {
+  padding: 8px 0;
+}
+
+.cloud-history-action {
+  align-self: flex-start;
+}
+
+@media (max-width: 760px) {
+  .cloud-history {
+    grid-template-rows: minmax(0, auto) minmax(12rem, 1fr);
+    overflow-y: auto;
+  }
+}

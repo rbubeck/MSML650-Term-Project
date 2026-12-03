@@ -1,4 +1,3 @@
-
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { CaptionView } from '../lib/viewModels';
@@ -25,9 +24,7 @@ const captions: CaptionView[] = [
 
 describe('ContinuousTranscript', () => {
   it('renders microphone and system audio as separate labeled transcript blocks', () => {
-    const markup = renderToStaticMarkup(
-      <ContinuousTranscript captions={captions} active />,
-    );
+    const markup = renderToStaticMarkup(<ContinuousTranscript captions={captions} active />);
 
     expect(markup).toContain('<strong>You</strong>');
     expect(markup).toContain('<strong>System audio</strong>');

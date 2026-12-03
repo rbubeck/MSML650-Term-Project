@@ -1,11 +1,19 @@
 import {
+  BatchWriteCommand,
+  DeleteCommand,
   GetCommand,
   QueryCommand,
   TransactWriteCommand,
   UpdateCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TeamApi } from '../../../frontend/src/services/teamApi.js';
+import { LiveSession } from '../../../frontend/src/services/liveSession.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 import { DynamoControlRepository } from './aws/dynamo-control-repository.js';
 import type { TranscriptStore } from './aws/s3-transcript-store.js';
 import { createControlLambda } from './control-lambda.js';
@@ -35,13 +43,76 @@ function fixture() {
         : [table, item['sessionId'], item['segmentKey']],
     );
   const send = vi.fn(
-    async (command: GetCommand | QueryCommand | TransactWriteCommand | UpdateCommand) => {
+    async (
+      command:
+        | GetCommand
+        | QueryCommand
+        | TransactWriteCommand
+        | UpdateCommand
+        | DeleteCommand
+        | BatchWriteCommand,
+    ) => {
+      if (command instanceof DeleteCommand) {
+        const { TableName, Key } = command.input;
+        const recordKey = key(TableName ?? '', Key ?? {});
+        const item = items.get(recordKey);
+        if (item?.['kind'] !== 'SESSION' || item['state'] !== 'DELETING') {
+          throw Object.assign(new Error('conditional failure'), {
+            name: 'ConditionalCheckFailedException',
+          });
+        }
+        items.delete(recordKey);
+        return {};
+      }
+
+      if (command instanceof BatchWriteCommand) {
+        for (const [table, requests] of Object.entries(command.input.RequestItems ?? {})) {
+          for (const request of requests) {
+            if (request.DeleteRequest?.Key) {
+              items.delete(key(table, request.DeleteRequest.Key));
+            }
+          }
+        }
+        return { UnprocessedItems: {} };
+      }
       if (command instanceof GetCommand) {
         const { TableName, Key } = command.input;
         return { Item: items.get(key(TableName ?? '', Key ?? {})) };
       }
       if (command instanceof QueryCommand) {
         const { TableName, ExpressionAttributeValues, ExclusiveStartKey } = command.input;
+        if (command.input.ProjectionExpression === '#sk') {
+          const partition = TableName === 'sessions' ? 'userId' : 'sessionId';
+          const sort = TableName === 'sessions' ? 'sessionKey' : 'segmentKey';
+          return {
+            Items: [...items.values()]
+              .filter(
+                (row) =>
+                  row[partition] === ExpressionAttributeValues?.[':id'] &&
+                  typeof row[sort] === 'string' &&
+                  String(row[sort]).startsWith(String(ExpressionAttributeValues?.[':prefix'])),
+              )
+              .slice(0, 25)
+              .map((row) => ({ [sort]: row[sort] })),
+          };
+        }
+
+        if (TableName === 'sessions' && command.input.ProjectionExpression === 'sessionKey') {
+          return {
+            Items: [...items.values()]
+              .filter(
+                (row) =>
+                  row['userId'] === ExpressionAttributeValues?.[':owner'] &&
+                  String(row['sessionKey']).startsWith(
+                    String(ExpressionAttributeValues?.[':prefix']),
+                  ) &&
+                  (row['response'] as { sessionId?: string } | undefined)?.sessionId ===
+                    ExpressionAttributeValues?.[':id'],
+              )
+              .map((row) => ({ sessionKey: row['sessionKey'] })),
+          };
+        }
+
         if (TableName === 'sessions') {
           return {
             Items: [...items.values()].filter(
@@ -73,6 +144,33 @@ function fixture() {
       if (command instanceof UpdateCommand) {
         const { TableName, Key, ExpressionAttributeValues } = command.input;
         const item = items.get(key(TableName ?? '', Key ?? {}));
+        const conditionalFailure = () =>
+          Object.assign(new Error('conditional failure'), {
+            name: 'ConditionalCheckFailedException',
+          });
+
+        if (ExpressionAttributeValues?.[':deleting'] === 'DELETING') {
+          if (!item || item['kind'] !== 'SESSION' || item['state'] === 'DELETING') {
+            throw conditionalFailure();
+          }
+          item['state'] = 'DELETING';
+          return {};
+        }
+
+        if (ExpressionAttributeValues?.[':deleted'] === true) {
+          if (
+            !item ||
+            (item['response'] as { sessionId?: string } | undefined)?.sessionId !==
+              ExpressionAttributeValues[':id']
+          ) {
+            throw conditionalFailure();
+          }
+          item['deleted'] = true;
+          delete item['response'];
+          delete item['fingerprint'];
+          return {};
+        }
+
         const exporting = ExpressionAttributeValues?.[':exported'] === true;
         if (
           !item ||
@@ -119,13 +217,15 @@ function fixture() {
   const writeTranscript = vi.fn<TranscriptStore['write']>(async (_id, _text, canWrite) =>
     canWrite(),
   );
+  const removeTranscript = vi.fn<TranscriptStore['remove']>(async () => {});
+
   const handler = createControlLambda({
     config: { region: 'us-east-2', expirySeconds: 60, allowedLanguageCodes: new Set(['en-US']) },
     repository,
     clock,
     signer: { sign },
     newId: () => id,
-    transcripts: { write: writeTranscript, remove: async () => {} },
+    transcripts: { write: writeTranscript, remove: removeTranscript },
   });
   function call(
     routeKey: string,
@@ -158,7 +258,63 @@ function fixture() {
       queryStringParameters: query,
       requestContext: { authorizer: { jwt: { claims: { sub: owner, token_use: 'access' } } } },
     });
-  return { call, create, upload, send, sign, transactions, setTime, writeTranscript, history };
+  function connectFrontend() {
+    const baseUrl = 'https://api.integration.example';
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      const parts = url.pathname.split('/').filter(Boolean);
+      const sessionId = parts[2];
+
+      const routePath = sessionId
+        ? '/v1/sessions/{sessionId}' + (parts[3] ? '/' + parts[3] : '')
+        : '/v1/sessions';
+
+      const owner =
+        request.headers.get('authorization') === 'Bearer owner-token' ? 'owner' : 'other';
+
+      const body = await request.text();
+
+      const result = await handler({
+        routeKey: request.method + ' ' + routePath,
+        headers: Object.fromEntries(request.headers.entries()),
+        ...(sessionId ? { pathParameters: { sessionId: decodeURIComponent(sessionId) } } : {}),
+        queryStringParameters: Object.fromEntries(url.searchParams),
+        requestContext: {
+          authorizer: {
+            jwt: { claims: { sub: owner, token_use: 'access' } },
+          },
+        },
+        ...(body ? { body } : {}),
+      });
+
+      return new Response(result.statusCode === 204 ? null : result.body, {
+        status: result.statusCode,
+        headers: result.headers,
+      });
+    });
+
+    return {
+      ownerApi: new TeamApi(baseUrl, async () => 'owner-token'),
+      otherApi: new TeamApi(baseUrl, async () => 'other-token'),
+    };
+  }
+
+  return {
+    call,
+    create,
+    upload,
+    send,
+    sign,
+    transactions,
+    setTime,
+    writeTranscript,
+    history,
+    connectFrontend,
+    removeTranscript,
+    items,
+  };
 }
 
 describe('durable shared Lambda', () => {
@@ -315,5 +471,134 @@ describe('durable shared Lambda', () => {
     expect((await f.call(saveRoute, { segments: [final], userId: 'forged' })).statusCode).toBe(400);
     expect(f.send).not.toHaveBeenCalled();
     expect(f.sign).not.toHaveBeenCalled();
+  });
+});
+
+describe('Cross-package persistence lifecycle', () => {
+  it('INT-014: creates, saves, completes, and reopens a session', async () => {
+    const f = fixture();
+    const { ownerApi } = f.connectFrontend();
+
+    let keyNumber = 0;
+    const live = new LiveSession(ownerApi, () => `integration-key-${++keyNumber}`);
+
+    const sessionId = await live.ensure();
+    const capability = await ownerApi.requestStreamCapability(sessionId);
+
+    expect(capability.sessionId).toBe(sessionId);
+    expect(capability.streamEpoch).toBe(1);
+
+    const report = vi.fn();
+
+    live.saveFinal(
+      {
+        ...final,
+        streamEpoch: capability.streamEpoch,
+        resultId: 'first-final',
+        text: 'First synthetic sentence.',
+      },
+      report,
+    );
+
+    live.saveFinal(
+      {
+        ...final,
+        streamEpoch: capability.streamEpoch,
+        resultId: 'second-final',
+        startMs: 20,
+        endMs: 40,
+        text: 'Second synthetic sentence.',
+      },
+      report,
+    );
+
+    await live.settle();
+
+    expect(live.hasUnsavedFinals).toBe(false);
+    expect(report.mock.calls.filter(([phase]) => phase === 'save-acknowledged')).toHaveLength(2);
+
+    await expect(ownerApi.completeSession(sessionId, {})).resolves.toMatchObject({
+      state: 'COMPLETED',
+    });
+
+    const reopenedApi = f.connectFrontend().ownerApi;
+
+    const history = await reopenedApi.listSessions();
+    expect(history.items).toHaveLength(1);
+    expect(history.items[0]).toMatchObject({
+      sessionId,
+      state: 'COMPLETED',
+    });
+
+    const detail = await reopenedApi.getSession(sessionId);
+
+    expect(detail.sessionId).toBe(sessionId);
+    expect(detail.segments.items.map(({ text }) => text)).toEqual([
+      'First synthetic sentence.',
+      'Second synthetic sentence.',
+    ]);
+
+    expect(f.writeTranscript).toHaveBeenCalledExactlyOnceWith(
+      sessionId,
+      'First synthetic sentence.\nSecond synthetic sentence.',
+      expect.any(Function),
+    );
+  });
+
+  it('INT-015: isolates ownership and removes deleted sessions from history', async () => {
+    const f = fixture();
+    const { ownerApi, otherApi } = f.connectFrontend();
+
+    const session = await ownerApi.createSession({ languageCode: 'en-US' }, 'integration-create');
+
+    const sessionId = session.sessionId;
+    const capability = await ownerApi.requestStreamCapability(sessionId);
+
+    await ownerApi.uploadFinalSegments(
+      sessionId,
+      {
+        segments: [
+          {
+            ...final,
+            streamEpoch: capability.streamEpoch,
+          },
+        ],
+      },
+      'integration-save',
+    );
+
+    await ownerApi.completeSession(sessionId, {});
+
+    expect((await otherApi.listSessions()).items).toEqual([]);
+
+    await expect(otherApi.getSession(sessionId)).rejects.toThrow('404');
+
+    await expect(otherApi.deleteSession(sessionId)).rejects.toThrow('404');
+
+    expect(f.removeTranscript).not.toHaveBeenCalled();
+
+    expect((await ownerApi.getSession(sessionId)).segments.items).toHaveLength(1);
+
+    await expect(ownerApi.deleteSession(sessionId)).resolves.toBeNull();
+
+    expect(f.removeTranscript).toHaveBeenCalledExactlyOnceWith(sessionId);
+
+    expect((await ownerApi.listSessions()).items).toEqual([]);
+
+    await expect(ownerApi.getSession(sessionId)).rejects.toThrow('404');
+
+    const remainingRecords = [...f.items.values()];
+
+    expect(
+      remainingRecords.some(
+        (row) =>
+          row['sessionId'] === sessionId &&
+          (String(row['segmentKey']).startsWith('final#') || row['kind'] === 'ISSUED_EPOCH'),
+      ),
+    ).toBe(false);
+
+    expect(
+      remainingRecords.some((row) => row['kind'] === 'SESSION' && row['sessionKey'] === sessionId),
+    ).toBe(false);
   });
 });

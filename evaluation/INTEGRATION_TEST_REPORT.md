@@ -2210,3 +2210,36 @@ All three dashboard widgets displayed historical metric data. Four alarms report
 The monitoring role cannot independently inspect the SNS topic. The console also displayed an unresolved action-muting status error. Actual notification delivery has not been independently verified.
 
 No production failures were deliberately induced to test notification delivery. Historical metrics are preliminary observations and do not establish sustained-load performance or production reliability guarantees.
+
+## 18. Final Local Integration Validation — December 3, 2026
+
+### Persistence and Ownership Integration Tests
+
+Two additional cross-package integration tests were implemented using the real frontend API client, shared control Lambda, and DynamoDB repository with simulated AWS services.
+
+| Test ID | Coverage | Result |
+|---|---|---|
+| INT-014 | Session creation, streaming authorization, final acknowledgment, completion, history retrieval, and transcript export | PASS |
+| INT-015 | Ownership isolation, unauthorized deletion rejection, owner deletion, record cleanup, and post-deletion history exclusion | PASS |
+
+All 15 cross-package integration tests now pass.
+
+### Full Repository Validation
+
+| Validation | Result |
+|---|---|
+| Formatting | PASS |
+| ESLint | PASS |
+| Type checking | PASS |
+| Automated tests | 237/237 PASS |
+| Test files | 31/31 PASS |
+| Test execution duration | 28.96 seconds |
+| Production build | PASS |
+
+The existing frontend bundle-size warning remains nonblocking. A one-line frontend import extension correction was required for cross-package TypeScript compatibility; no application logic was modified.
+
+### Limitations
+
+The integration tests use simulated AWS services and do not independently establish deployed DynamoDB or S3 persistence, real Cognito authentication, or production reliability. The standard suite excludes the temporary expanded regression diagnostics described in Section 16. Five previously reported defects remain unverified as resolved. Deployed end-to-end validation, integrated performance measurements, and sustained-session reliability testing remain outstanding.
+
+The planned local integration testing scope is complete.

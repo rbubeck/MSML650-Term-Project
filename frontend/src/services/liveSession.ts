@@ -1,5 +1,5 @@
 import type { FinalSegment } from '@live-transcription/contracts';
-import type { TeamApi } from './teamApi';
+import type { TeamApi } from './teamApi.js';
 
 type Phase = 'saving' | 'save-acknowledged' | 'save-failed';
 type PendingFinal = {

@@ -168,11 +168,17 @@ export class DirectStreamAdapter implements StreamUIAdapter {
       await capture?.pauseProcessing();
       this.transport = undefined;
       await transport?.stop();
-      await capture?.stop();
+    } catch (error) {
+      transport?.cancel();
+      throw error;
     } finally {
       this.paused = false;
       this.transport = undefined;
-      this.stopping = undefined;
+      try {
+        await capture?.stop();
+      } finally {
+        this.stopping = undefined;
+      }
     }
   }
 

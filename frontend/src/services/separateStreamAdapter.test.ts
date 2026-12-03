@@ -19,7 +19,7 @@ const status = (source: AudioSource): SourceCaptureStatus => ({
   systemLevel: source === 'system' ? 0.7 : 0,
 });
 
-function setup(selection: { microphone: boolean; system: boolean }) {
+function setup(selection: { microphone: boolean; system: boolean }, finalOnStop = false) {
   const steps: string[] = [];
   const sent: number[][] = [];
   const caption = vi.fn();
@@ -69,7 +69,18 @@ function setup(selection: { microphone: boolean; system: boolean }) {
           sent[thisTransport]!.push(new Uint8Array(bytes)[0]!);
           return true;
         },
-        stop: async () => {},
+        stop: async () => {
+          if (finalOnStop) {
+            handlers.onFinal?.({
+              isPartial: false,
+              streamEpoch: nextId,
+              resultId: 'drained-result',
+              text: 'Final produced during stop',
+              startMs: 1000,
+              endMs: 2000,
+            });
+          }
+        },
         cancel: () => {},
       };
       return transport;
@@ -79,6 +90,18 @@ function setup(selection: { microphone: boolean; system: boolean }) {
 }
 
 describe('independent microphone and system-audio transcription paths', () => {
+  it('forwards finals produced while an intentional stop drains the provider', async () => {
+    const t = setup({ microphone: true, system: false }, true);
+    await t.adapter.start('test-session', {
+      onCaption: t.caption,
+      onFailure: t.onFailure,
+      onDisconnected: t.onDisconnected,
+    });
+    await t.adapter.stop();
+    expect(t.caption).toHaveBeenCalledWith(
+      expect.objectContaining({ resultId: 'drained-result', phase: 'final-observed' }),
+    );
+  });
   it('acquires both sources before awaiting stream capabilities and never mixes PCM', async () => {
     const t = setup({ microphone: true, system: true });
     await t.adapter.start('owned-test-session', {

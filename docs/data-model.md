@@ -1,6 +1,6 @@
 # Phase 1 Data Model
 
-Status: minimum model for contract/repository review; no table or adapter exists.
+This describes the target data model. The shared Lambda implements session, issued-epoch, final, and retry-receipt records in the existing DynamoDB tables. Completion, History queries, and deletion remain open. See [ADR-013](adr/013-shared-session-control-lambda.md) and the [release guide](team/RELEASE_GUIDE.md).
 
 ## Invariants
 

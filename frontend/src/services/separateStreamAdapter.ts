@@ -87,7 +87,7 @@ export class SeparateStreamAdapter {
       this.failed = true;
       if (disconnected) handlers.onDisconnected();
       else handlers.onFailure(message);
-      void this.stop();
+      void this.stop().catch(() => undefined);
     };
 
     const entries = sources.map((source) => {
@@ -177,7 +177,7 @@ export class SeparateStreamAdapter {
       this.failed = true;
       if (disconnected) handlers.onDisconnected();
       else handlers.onFailure(message);
-      void this.stop();
+      void this.stop().catch(() => undefined);
     };
     try {
       // DirectStreamAdapter invokes getDisplayMedia before its first await.
@@ -250,7 +250,6 @@ export class SeparateStreamAdapter {
 
   private async stopActive(): Promise<void> {
     const adapters = this.active;
-    this.active = [];
     try {
       const outcomes = await Promise.allSettled(adapters.map((adapter) => adapter.stop()));
       const rejection = outcomes.find(
@@ -258,6 +257,7 @@ export class SeparateStreamAdapter {
       );
       if (rejection) throw new Error('One of the transcription streams could not stop cleanly.');
     } finally {
+      this.active = [];
       this.captureStatus = {};
       this.stopping = undefined;
     }

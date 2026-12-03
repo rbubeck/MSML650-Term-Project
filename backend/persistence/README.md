@@ -1,6 +1,6 @@
 # Persistence — Person 4 Phase 1
 
-Status: workspace boundary only; no DynamoDB adapter or resource exists.
+The current DynamoDB adapter lives in [`backend/api/src/aws/dynamo-control-repository.ts`](../api/src/aws/dynamo-control-repository.ts) and implements create, epoch issuance, and final uploads. See the [release guide](../../docs/team/RELEASE_GUIDE.md) for completion, history, and deletion assignments. The section below describes the target repository responsibilities.
 
 ## Initial deliverable
 

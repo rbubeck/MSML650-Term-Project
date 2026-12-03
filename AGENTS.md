@@ -1,6 +1,6 @@
 # Engineering Agent Instructions — Option A Phase 1
 
-Read `docs/team/START_HERE.md` and your `docs/team/person-*.md` brief first. Then read `direction_option_a.md`, `README.md`, `ARCHITECTURE.md`, `API_CONTRACTS.md`, `INTEGRATION_PLAN.md`, your area README, and accepted ADRs before editing.
+Read `docs/team/RELEASE_GUIDE.md` for current owner assignments and release work. Then read `direction_option_a.md`, `README.md`, `ARCHITECTURE.md`, `API_CONTRACTS.md`, your area README, and accepted ADRs before editing.
 
 ## Active objective
 
@@ -10,7 +10,7 @@ Do not add recorded-file upload, batch transcription, S3 exports, summarization,
 
 ## Current checkpoint
 
-On 2026-11-07, a manually configured `us-east-2` development stack verified Cognito sign-in, API Gateway access-token authorization, the guarded single-session Lambda signer, direct browser PCM/EventStream streaming to Amazon Transcribe, and real partial/final-observed captions. This is narrow smoke evidence only. Durable session creation, segment acknowledgment, DynamoDB ownership, completion/history/deletion, reconnect evidence, two-user isolation, and the one-hour run remain required. Never commit the local AWS configuration, identity values, JWTs, presigned URLs, generated Lambda bundle/ZIP, or transcripts.
+The [release guide](docs/team/RELEASE_GUIDE.md#current-status) is the current status and evidence record. Never commit the local AWS configuration, identity values, JWTs, presigned URLs, generated Lambda bundle/ZIP, or transcripts.
 
 ## Ownership
 

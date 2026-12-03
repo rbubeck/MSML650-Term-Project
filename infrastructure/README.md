@@ -1,6 +1,6 @@
 # AWS Infrastructure — Person 4 Phase 1
 
-Status: the repository remains an approval-gated guide and does not provision resources automatically. A minimal Cognito/API Gateway/Lambda/Transcribe development stack was configured manually in `us-east-2` and passed a single-user live-caption smoke on 2026-11-07; DynamoDB and the MVP infrastructure are not deployed.
+The development environment is managed manually. See the [release guide](../docs/team/RELEASE_GUIDE.md) for the current Cognito, API Gateway, Lambda, DynamoDB, and Amplify status. Use the [shared Lambda runbook](../docs/runbooks/shared-control-lambda.md) for active deployment work.
 
 The minimum integrated environment contains:
 

@@ -1,10 +1,16 @@
 # Live Speech-to-Text Platform — Option A
 
-Status: the narrow Option A live-caption path is implemented, locally tested, and smoke-verified against a manually configured development stack in `us-east-2`. Cognito sign-up/sign-in, API Gateway JWT authorization, Lambda URL signing, direct browser-to-Transcribe PCM streaming, and live partial/final captions worked together on 2026-11-07. Persistence and the rest of the Phase 1 application remain incomplete.
+Start with the [CloudScribe Integration and Deployment Guide](docs/team/RELEASE_GUIDE.md) for the current status, each developer's assignments, and the release checklist. The immediate deployment goal is sign up, transcribe and save, sign out, then sign back in and reopen the transcript.
 
 The active MVP is an authenticated **live transcription** application. The browser streams microphone PCM directly to Amazon Transcribe over its presigned WebSocket/EventStream protocol. API Gateway and Lambda form a separate HTTPS control plane for sessions, URL signing, acknowledged final uploads, history, and deletion. DynamoDB stores owned sessions and acknowledged final segments.
 
 Transcribe returns partial and final results to the browser. The browser displays them and uploads final text to the API. Saved live text is therefore **client supplied**, not server-verified provider output.
+
+## Run the integrated frontend
+
+Configure the control API stage URL and public Cognito settings in `frontend/.env.local` for local Vite development or `frontend/.env.production.local` for the hosted build. Set `VITE_APP_MODE=aws`. See the [frontend setup](frontend/README.md) and [shared Lambda deployment runbook](docs/runbooks/shared-control-lambda.md).
+
+Sign in, select an audio source, confirm permission, and choose **Start transcription**. The browser creates an owned session before requesting a signed URL. **Reconnect** reuses the same session and requests a new epoch. **Resume** continues the paused connection. Finals use the issued epoch and result ID, and **Saved** appears only after a matching acknowledgment. **Stop** ends capture and waits for uploads. The next Start creates a fresh session. `VITE_LIVE_SESSION_ID` is no longer needed.
 
 ## Phase 1 integrated journey
 
@@ -62,12 +68,8 @@ Resource identifiers and user identity values are intentionally absent from trac
 
 ## Start here
 
-1. Open the [team coordination hub](docs/team/START_HERE.md) and your linked role brief.
-2. Read [AGENTS.md](AGENTS.md), [direction_option_a.md](direction_option_a.md), your area README, [ARCHITECTURE.md](ARCHITECTURE.md), [API_CONTRACTS.md](API_CONTRACTS.md), and accepted ADRs.
-3. Check [current status](docs/team/CURRENT_STATUS.md) and [cross-owner dependencies](docs/team/DEPENDENCIES.md) before changing a shared interface.
-4. Implement only the Phase 1 interfaces in [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md).
-5. Use shared Zod schemas; do not create component-local session or error models.
-6. Run `npm run check` before TypeScript handoff. Normal tests must not call AWS.
-7. Follow the [AWS team access](docs/runbooks/aws-team-access.md) and [development testing](docs/runbooks/aws-development-testing.md) runbooks. Do not create shared resources or run the real one-hour test without explicit approval and a bounded plan.
+1. Read the [release guide](docs/team/RELEASE_GUIDE.md) for current assignments and handoffs.
+2. Read [AGENTS.md](AGENTS.md), your area README, [architecture](ARCHITECTURE.md), [API contracts](API_CONTRACTS.md), and the accepted [ADRs](docs/adr/README.md) before changing implementation or shared interfaces.
+3. Run `npm run check` before TypeScript handoff. Follow the [AWS team access](docs/runbooks/aws-team-access.md) and [development testing](docs/runbooks/aws-development-testing.md) runbooks for approved deployed checks.
 
 Documentation and mocks are not runtime evidence. The dated checkpoint above is evidence only for the explicitly listed development smoke path.

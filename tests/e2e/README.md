@@ -1,6 +1,6 @@
 # Phase 1 End-to-End Acceptance
 
-Status: plan only; no deployed Option A journey has run.
+Use the [release guide checks](../../docs/team/RELEASE_GUIDE.md#release-checks) for current acceptance. The complete hosted sign-up, save, sign-out, and reopen journey still needs verification.
 
 After explicit environment and cost approval, verify:
 
@@ -12,6 +12,7 @@ Cognito sign-in
 → partial/final captions
 → acknowledged final saves
 → complete
+→ sign out and sign back in
 → DynamoDB-backed history
 → delete and deny reread
 ```

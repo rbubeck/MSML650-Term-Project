@@ -1,16 +1,27 @@
-import { streamUrlResponseSchema, type StreamUrlResponse } from '@live-transcription/contracts';
+import {
+  createSessionRequestSchema,
+  sessionSchema,
+  streamUrlResponseSchema,
+  uploadSegmentsRequestSchema,
+  uploadSegmentsResponseSchema,
+  type CreateSessionRequest,
+  type StreamUrlResponse,
+  type UploadSegmentsRequest,
+} from '@live-transcription/contracts';
 
-/** Option A control-plane routes from API_CONTRACTS.md.
- * Structured response shapes remain TBD until @live-transcription/contracts publishes Zod schemas.
- * No code here talks to Transcribe or signs URLs.
- */
+/** Option A control-plane routes. AWS capabilities are never stored by this client. */
 export class TeamApi {
   constructor(
     private readonly baseUrl: string,
     private readonly getAccessToken: () => Promise<string>,
   ) {}
 
-  private async request(method: string, pathname: string, body?: unknown): Promise<unknown> {
+  private async request(
+    method: string,
+    pathname: string,
+    body?: unknown,
+    key?: string,
+  ): Promise<unknown> {
     if (!this.baseUrl.startsWith('https://') && !/^http:\/\/localhost(:\d+)?$/.test(this.baseUrl)) {
       throw new Error('An HTTPS API Gateway URL is required.');
     }
@@ -20,9 +31,11 @@ export class TeamApi {
       headers: {
         Authorization: `Bearer ${token}`,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(key === undefined ? {} : { 'Idempotency-Key': key }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
       // Intentionally do not log request/response bodies, credentials, or signed URLs.
@@ -40,8 +53,16 @@ export class TeamApi {
   getSession(sessionId: string): Promise<unknown> {
     return this.request('GET', `/v1/sessions/${encodeURIComponent(sessionId)}`);
   }
-  createSession(unapprovedRequestShape: unknown): Promise<unknown> {
-    return this.request('POST', '/v1/sessions', unapprovedRequestShape);
+  async createSession(body: CreateSessionRequest, key: string) {
+    const response = await this.request(
+      'POST',
+      '/v1/sessions',
+      createSessionRequestSchema.parse(body),
+      key,
+    );
+    const parsed = sessionSchema.safeParse(response);
+    if (!parsed.success) throw new Error('The session creation response was invalid.');
+    return parsed.data;
   }
   renameSession(sessionId: string, unapprovedRequestShape: unknown): Promise<unknown> {
     return this.request(
@@ -50,12 +71,18 @@ export class TeamApi {
       unapprovedRequestShape,
     );
   }
-  uploadFinalSegments(sessionId: string, unapprovedRequestShape: unknown): Promise<unknown> {
-    return this.request(
+  async uploadFinalSegments(sessionId: string, body: UploadSegmentsRequest, key: string) {
+    const request = uploadSegmentsRequestSchema.safeParse(body);
+    if (!request.success) throw new Error('The final could not be validated for upload.');
+    const response = await this.request(
       'POST',
       `/v1/sessions/${encodeURIComponent(sessionId)}/segments`,
-      unapprovedRequestShape,
+      request.data,
+      key,
     );
+    const parsed = uploadSegmentsResponseSchema.safeParse(response);
+    if (!parsed.success) throw new Error('The final save acknowledgment was invalid.');
+    return parsed.data;
   }
   completeSession(sessionId: string, unapprovedRequestShape: unknown): Promise<unknown> {
     return this.request(

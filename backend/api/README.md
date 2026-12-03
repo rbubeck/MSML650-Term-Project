@@ -1,6 +1,8 @@
 # Authenticated Control API — Person 2 Phase 1
 
-Status: `POST /v1/sessions/{sessionId}/stream-url`, the Transcribe signer, and an explicitly guarded single-session smoke-test Lambda entry point are implemented and fake-tested. A manual `us-east-2` development deployment issued a capability that Amazon Transcribe accepted during a real browser stream on 2026-11-07. The [AWS storage handoff](../../docs/aws-storage.md) records the standalone development `POST /segments` Lambda and its smoke tests. See [Implementation status](#implementation-status).
+The current entry point is [`src/control-lambda.ts`](src/control-lambda.ts). It handles create, stream URL issuance, and final uploads against DynamoDB. Build it with `npm run bundle:control --workspace @live-transcription/api`. See the [shared Lambda deployment runbook](../../docs/runbooks/shared-control-lambda.md) and the [release guide](../../docs/team/RELEASE_GUIDE.md) for remaining API work.
+
+The material below records the original signer implementation and fixed-session rollout. Use it as historical context.
 
 ## Initial deliverable
 

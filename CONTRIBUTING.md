@@ -1,10 +1,10 @@
 # Contributing — Option A Phase 1
 
-Read `AGENTS.md`, `direction_option_a.md`, `ARCHITECTURE.md`, `API_CONTRACTS.md`, `INTEGRATION_PLAN.md`, your area README, and accepted ADRs before starting.
+Read `AGENTS.md` and the [CloudScribe Integration and Deployment Guide](docs/team/RELEASE_GUIDE.md) before starting. Use the architecture, API contracts, accepted ADRs, and area README for implementation details.
 
-## Initial collaboration rule
+## Collaboration
 
-The first shared PR implements the minimum Zod application contracts. After that, Persons 1–4 build their Phase 1 components in parallel against the shared schemas and deterministic fakes; Person 5 integrates them.
+Build against the shared Zod schemas and deterministic fakes. Coordinate changes to consumed interfaces with the affected owners.
 
 - Use short-lived `feat/frontend-*`, `feat/auth-*`, `feat/direct-stream-*`, `feat/storage-*`, `feat/eval-*`, or `docs/*` branches.
 - Keep one owner area per PR where practical and request affected-owner review for public contracts or lifecycle changes.

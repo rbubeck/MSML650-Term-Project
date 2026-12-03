@@ -47,6 +47,7 @@ import type { CaptionPhase, CaptionView } from './lib/viewModels';
 import { ContinuousTranscript } from './components/ContinuousTranscript';
 import { exportDemoTranscript, MockSessionStore } from './services/mockSessions';
 import { TeamApi } from './services/teamApi';
+import { LiveSession } from './services/liveSession';
 
 const icons = { studio: LayoutDashboard, live: Radio, history: BookOpen, settings: Settings2 };
 type Page = keyof typeof icons;
@@ -67,7 +68,6 @@ function Banner({ children, tone = 'info' }: { children: ReactNode; tone?: 'info
     </div>
   );
 }
-
 
 function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void }) {
   type AuthPage = 'login' | 'register' | 'confirm' | 'forgot' | 'reset';
@@ -121,11 +121,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
           'If your account is eligible, Cognito will send a password reset code to your recovery email.',
         );
       } else if (authPage === 'reset') {
-        await cognitoAuth.confirmForgotPassword(
-          email.trim(),
-          code.trim(),
-          password,
-        );
+        await cognitoAuth.confirmForgotPassword(email.trim(), code.trim(), password);
         setPassword('');
         setCode('');
         setAuthPage('login');
@@ -218,10 +214,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
             <em>captured clearly.</em>
           </h1>
 
-          <p>
-            A seamless transcription workspace built for secure,
-            real-time collaboration.
-          </p>
+          <p>A seamless transcription workspace built for secure, real-time collaboration.</p>
 
           <div className="decor-wave">
             <AudioLines size={120} strokeWidth={1} />
@@ -251,10 +244,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
                 Explore workspace <span>↗</span>
               </button>
 
-              <Banner>
-                Demo only. No AWS calls, real transcription,
-                or persistent accounts.
-              </Banner>
+              <Banner>Demo only. No AWS calls, real transcription, or persistent accounts.</Banner>
             </>
           ) : (
             <form onSubmit={(event) => void submit(event)}>
@@ -274,9 +264,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
               {(authPage === 'confirm' || authPage === 'reset') && (
                 <>
                   <label htmlFor="code">
-                    {authPage === 'confirm'
-                      ? 'Email confirmation code'
-                      : 'Password reset code'}
+                    {authPage === 'confirm' ? 'Email confirmation code' : 'Password reset code'}
                   </label>
 
                   <input
@@ -293,9 +281,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
                 </>
               )}
 
-              {(authPage === 'login' ||
-                authPage === 'register' ||
-                authPage === 'reset') && (
+              {(authPage === 'login' || authPage === 'register' || authPage === 'reset') && (
                 <>
                   <label htmlFor="password">
                     {authPage === 'reset' ? 'New password' : 'Password'}
@@ -304,15 +290,9 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
                   <input
                     id="password"
                     type="password"
-                    autoComplete={
-                      authPage === 'login'
-                        ? 'current-password'
-                        : 'new-password'
-                    }
+                    autoComplete={authPage === 'login' ? 'current-password' : 'new-password'}
                     placeholder={
-                      authPage === 'reset'
-                        ? 'Enter your new password'
-                        : 'Enter your password'
+                      authPage === 'reset' ? 'Enter your new password' : 'Enter your password'
                     }
                     required
                     minLength={authPage === 'login' ? undefined : 8}
@@ -346,11 +326,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
                 </p>
               )}
 
-              <button
-                className="primary full"
-                type="submit"
-                disabled={busy}
-              >
+              <button className="primary full" type="submit" disabled={busy}>
                 {busy ? 'Working…' : buttonText}
               </button>
 
@@ -389,14 +365,15 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
 
           <div className="auth-security">
             <ShieldCheck size={16} />
-            No audio or private transcripts are saved by this frontend preview.
+            {config.mode === 'aws'
+              ? 'Final text is saved to your signed-in session. Audio is streamed directly to Transcribe.'
+              : 'The local demo uses simulated saves.'}
           </div>
         </div>
       </div>
     </div>
   );
 }
-
 
 function EmptyTranscript() {
   return (
@@ -420,9 +397,7 @@ export function App() {
   const [query, setQuery] = useState('');
   const storeRef = useRef(new MockSessionStore());
   const [version, setVersion] = useState(0);
-  const [selectedId, setSelectedId] = useState(
-    config.mode === 'aws' ? config.liveSessionId : 'demo-architecture',
-  );
+  const [selectedId, setSelectedId] = useState(config.mode === 'aws' ? '' : 'demo-architecture');
   const [renaming, setRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [toast, setToast] = useState('');
@@ -439,6 +414,8 @@ export function App() {
   const systemDisplayLevel = visualLevel(systemInputLevel);
   const audioSelection = { microphone: useMicrophone, system: useSystemAudio };
   const micRef = useRef<SeparateStreamAdapter | null>(null);
+  const cloudSessionRef = useRef<LiveSession | null>(null);
+  const cloudStopped = useRef(false);
   const captureRunRef = useRef(0);
   const [liveDemoCaptions, setLiveDemoCaptions] = useState<CaptionView[]>([]);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -461,7 +438,7 @@ export function App() {
 
   useEffect(() => {
     const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-      if (!micRef.current) return;
+      if (!micRef.current && !cloudSessionRef.current?.hasUnsavedFinals) return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -475,12 +452,12 @@ export function App() {
     return () => {
       window.removeEventListener('beforeunload', warnBeforeLeaving);
       for (const timer of timersRef.current) clearTimeout(timer);
-      void micRef.current?.stop();
+      void micRef.current?.stop().catch(() => undefined);
     };
   }, []);
 
   function navigateTo(nextPage: Page): void {
-    if (nextPage !== 'live' && micRef.current) {
+    if (nextPage !== 'live' && (micRef.current || cloudSessionRef.current?.hasUnsavedFinals)) {
       setToast('Finalize the active transcript before leaving this session.');
       return;
     }
@@ -488,7 +465,7 @@ export function App() {
   }
 
   function selectSession(id: string) {
-    if (micRef.current) {
+    if (micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before opening another session.');
       return;
     }
@@ -499,12 +476,17 @@ export function App() {
   }
 
   function newSession() {
-    if (micRef.current) {
+    if (micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before creating another session.');
       return;
     }
     if (config.mode === 'aws') {
-      setToast('Session creation awaits the reviewed Zod request schema.');
+      cloudSessionRef.current = null;
+      cloudStopped.current = false;
+      setLiveDemoCaptions([]);
+      setMicStatus('idle');
+      setMicError('');
+      setPage('live');
       return;
     }
     const created = storeRef.current.create();
@@ -536,6 +518,7 @@ export function App() {
   }
 
   async function toggleMicrophone() {
+    if (micStatus === 'requesting') return;
     if (micStatus === 'recording') {
       setMicStatus('requesting');
       const active = micRef.current;
@@ -569,10 +552,8 @@ export function App() {
       );
       return;
     }
-    if (config.mode === 'aws' && !selectedId) {
-      setMicError(
-        'AWS transcription requires a session owned by your test account. Set VITE_LIVE_SESSION_ID.',
-      );
+    if (cloudStopped.current && cloudSessionRef.current?.hasUnsavedFinals) {
+      setMicError('Retry the unsaved finals before starting a new session.');
       return;
     }
     setMicStatus('requesting');
@@ -596,13 +577,21 @@ export function App() {
 
     const captureRun = captureRunRef.current + 1;
     captureRunRef.current = captureRun;
+    const api =
+      config.mode === 'aws' ? new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken) : null;
+    if (api && (!cloudSessionRef.current || cloudStopped.current)) {
+      cloudSessionRef.current = new LiveSession(api);
+      cloudStopped.current = false;
+      setLiveDemoCaptions([]);
+    }
+    const liveSession = cloudSessionRef.current;
 
     const adapter = new SeparateStreamAdapter({
       selection: { microphone: useMicrophone, system: useSystemAudio },
       stereo: config.mode === 'aws' && useMicrophone && useSystemAudio,
-      requestStereoCapability: async (sessionId) => {
-        const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
-        const capability = await api.requestStereoStreamCapability(sessionId);
+      requestStereoCapability: async () => {
+        if (!api || !liveSession) throw new Error('Cloud session creation is unavailable.');
+        const capability = await api.requestStereoStreamCapability(await liveSession.ensure());
         // Fail closed: NEVER send two-channel PCM to a mono signed connection.
         const signed = new URL(capability.url);
         if (
@@ -616,17 +605,15 @@ export function App() {
         }
         return { url: capability.url, streamEpoch: capability.streamEpoch };
       },
-      requestCapability:
-        config.mode === 'mock'
-          ? async () => ({
-              url: 'wss://local-fake.invalid/stream-transcription-websocket',
-              streamEpoch: Date.now(),
-            })
-          : async (sessionId) => {
-              const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
-              const capability = await api.requestStreamCapability(sessionId);
-              return { url: capability.url, streamEpoch: capability.streamEpoch };
-            },
+      requestCapability: async () => {
+        if (!api || !liveSession)
+          return {
+            url: 'wss://local-fake.invalid/stream-transcription-websocket',
+            streamEpoch: Date.now(),
+          };
+        const capability = await api.requestStreamCapability(await liveSession.ensure());
+        return { url: capability.url, streamEpoch: capability.streamEpoch };
+      },
       ...(config.mode === 'mock' ? { createTransport: createFakeTranscribeTransport } : {}),
       onCaptureStatus: (status) => {
         setMicInputLevel((previous) => Math.max(status.micLevel, previous * 0.35));
@@ -636,7 +623,7 @@ export function App() {
     micRef.current = adapter;
     try {
       // adapter.start() begins getDisplayMedia before its first await.
-      await adapter.start(selectedId, streamHandlers(adapter, captureRun));
+      await adapter.start(selectedId, streamHandlers(adapter, captureRun, liveSession));
       if (micRef.current === adapter) setMicStatus('recording');
     } catch (error) {
       if (micRef.current !== adapter) return;
@@ -652,22 +639,33 @@ export function App() {
   function streamHandlers(
     adapter: SeparateStreamAdapter,
     captureRun: number,
+    liveSession: LiveSession | null,
   ): SeparateStreamHandlers {
     return {
       onCaption: (event) => {
         if (micRef.current !== adapter) return;
         const caption: CaptionView = {
-          id: event.source + ':' + String(event.streamEpoch) + ':' + event.resultId,
+          id: `${liveSession ? '' : `${event.source}:`}${event.streamEpoch}:${event.resultId}`,
           speaker: event.source === 'microphone' ? 'You' : 'System audio',
           timestampMs: event.startMs,
           text: event.text,
           phase: event.phase,
-          streamEpoch: captureRun,
+          streamEpoch: liveSession ? event.streamEpoch : captureRun,
         };
-        setLiveDemoCaptions((current) => [
-          ...current.filter((item) => item.id !== caption.id),
-          caption,
-        ]);
+        setLiveDemoCaptions((current) => {
+          const previous = current.find((item) => item.id === caption.id);
+          if (previous && previous.phase !== 'partial') return current;
+          return [...current.filter((item) => item.id !== caption.id), caption];
+        });
+        if (liveSession && event.phase === 'final-observed') {
+          const { streamEpoch, resultId, startMs, endMs, text } = event;
+          liveSession.saveFinal({ streamEpoch, resultId, startMs, endMs, text }, (phase) => {
+            if (cloudSessionRef.current !== liveSession) return;
+            setLiveDemoCaptions((current) =>
+              current.map((item) => (item.id === caption.id ? { ...item, phase } : item)),
+            );
+          });
+        }
       },
       onFailure: (message) => {
         if (micRef.current !== adapter) return;
@@ -687,38 +685,35 @@ export function App() {
   }
 
   async function finishSession() {
-    if (config.mode === 'aws' && micStatus === 'recording') {
-      const active = micRef.current;
-      setMicStatus('requesting');
-      try {
-        await active?.pause();
-        setMicStatus('paused');
-        setMicError(
-          'Capture is paused. Finish again after every observed final shows as durably saved.',
-        );
-      } catch {
-        setMicStatus('error');
-        setMicError('Unable to settle the current transcription stream. Please retry.');
-      }
-      return;
-    }
-    const unsavedFinals = liveDemoCaptions.some((caption) => caption.phase === 'final-observed');
-    if (config.mode === 'aws' && unsavedFinals) {
-      setMicError(
-        'This session still has final text awaiting durable acknowledgment. Finish is blocked to prevent transcript loss.',
-      );
-      return;
-    }
     const active = micRef.current;
     setMicStatus('requesting');
     setMicError('');
+    if (config.mode === 'aws') {
+      const liveSession = cloudSessionRef.current;
+      let stopFailed = false;
+      try {
+        await active?.stop();
+      } catch {
+        stopFailed = true;
+      } finally {
+        if (micRef.current === active) micRef.current = null;
+      }
+      cloudStopped.current = true;
+      await liveSession?.settle();
+      setMicStatus('idle');
+      setMicInputLevel(0);
+      setSystemInputLevel(0);
+      if (liveSession?.hasUnsavedFinals)
+        setMicError('Some finals failed to save. Retry them below.');
+      else if (stopFailed)
+        setMicError('The stream ended unexpectedly. Some audio may not have returned as text.');
+      else setToast('Recording stopped. Final text was saved as it was acknowledged.');
+      return;
+    }
     try {
       await active?.stop();
       if (micRef.current === active) micRef.current = null;
-      if (config.mode === 'aws') {
-        const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
-        await api.completeSession(selectedId, {});
-      } else if (storeRef.current.get(selectedId)) {
+      if (storeRef.current.get(selectedId)) {
         for (const caption of liveDemoCaptions.filter(
           (entry) => entry.phase === 'final-observed' || entry.phase === 'save-acknowledged',
         )) {
@@ -805,11 +800,16 @@ export function App() {
   }
 
   async function logout() {
-    if (micRef.current) {
+    if (micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before signing out.');
       return;
     }
     if (config.mode === 'aws') await cognitoAuth.logout();
+    cloudSessionRef.current = null;
+    cloudStopped.current = false;
+    setLiveDemoCaptions([]);
+    setMicStatus('idle');
+    setMicError('');
     setAccount(null);
   }
 
@@ -1101,9 +1101,13 @@ export function App() {
                     </div>
                   </div>
                   <div className="live-session-actions">
-                    {(micStatus === 'recording' || micStatus === 'paused') && (
+                    {(micStatus === 'recording' ||
+                      micStatus === 'paused' ||
+                      (micStatus === 'error' &&
+                        cloudSessionRef.current &&
+                        !cloudStopped.current)) && (
                       <button className="secondary" onClick={() => void finishSession()}>
-                        <Square size={14} /> Finish
+                        <Square size={14} /> {config.mode === 'aws' ? 'Stop' : 'Finish'}
                       </button>
                     )}
                     <button
@@ -1124,9 +1128,13 @@ export function App() {
                           <Mic size={17} />
                           {micStatus === 'requesting'
                             ? 'Working…'
-                            : liveDemoCaptions.length
+                            : micStatus === 'paused'
                               ? 'Resume'
-                              : 'Start transcription'}
+                              : micStatus === 'error' &&
+                                  cloudSessionRef.current &&
+                                  !cloudStopped.current
+                                ? 'Reconnect'
+                                : 'Start transcription'}
                         </>
                       )}
                     </button>
@@ -1213,12 +1221,22 @@ export function App() {
 
                 <footer className="live-workspace-footer">
                   <span>
-                    {micStatus === 'recording'
-                      ? 'Final results are appended to this document as they arrive.'
-                      : micStatus === 'paused'
-                        ? 'Paused sources stay authorized. Finish closes and saves the session.'
-                        : 'The session is saved only when you finish it.'}
+                    {config.mode === 'aws'
+                      ? 'Final text is saved as it arrives. Stop ends audio capture.'
+                      : 'Finish saves the transcript to the local demo history.'}
                   </span>
+                  {config.mode === 'aws' &&
+                    liveDemoCaptions.some(({ phase }) => phase === 'save-failed') && (
+                      <button
+                        className="secondary small"
+                        onClick={() => {
+                          setMicError('');
+                          cloudSessionRef.current?.retryFailed();
+                        }}
+                      >
+                        Retry unsaved finals
+                      </button>
+                    )}
                   {config.mode === 'mock' && (
                     <button className="secondary small" onClick={playMockCaptions}>
                       <Sparkles size={14} /> Preview formatting
@@ -1417,10 +1435,9 @@ export function App() {
                   </div>
                   <h3>Persistence</h3>
                   <p>
-                    DynamoDB-backed session APIs and private S3 exports must be deployed and
-                    approved by the backend team.
+                    The control API can create sessions and acknowledge final text. Cloud history,
+                    completion and deletion require additional handlers.
                   </p>
-                  <span className="tiny-status warning">SCHEMA PENDING</span>
                 </section>
               </div>
               {config.mode === 'aws' && (

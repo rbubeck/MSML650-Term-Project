@@ -76,7 +76,7 @@ and deletion are not yet covered by this cross-package suite.
 | INT-009 | Sensitive-data protection | Selected diagnostic channels exclude sensitive values |
 | INT-010 | Corrupted EventStream frame | Safe protocol error and stream cleanup |
 | INT-011 | Repository failure and recovery | Failed fake allocation does not consume an epoch; retry succeeds |
-| INT-012 | Authorization rejection | No provider connection or audio capture begins |
+| INT-012 | Authorization rejection | Media resources are released without opening a provider connection or processing PCM |
 | INT-013 | Stale provider messages | Messages from the previous connection are ignored |
 
 ## Running the Tests

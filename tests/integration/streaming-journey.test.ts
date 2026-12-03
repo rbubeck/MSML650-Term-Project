@@ -352,7 +352,9 @@ describe('Option A cross-package streaming integration', () => {
         }),
 
       createCapture: (onChunk) => ({
-        async start() {
+        async acquire() {},
+        async pauseProcessing() {},
+        async startProcessing() {
           captureStarted();
 
           for (let frame = 0; frame < 10; frame += 1) {
@@ -398,16 +400,16 @@ describe('Option A cross-package streaming integration', () => {
       expect(captions).toEqual([
         {
           streamEpoch: 1,
-          resultId: 'local-fake-1',
-          text: 'Microphone PCM reached the local stream…',
+          resultId: 'local-1',
+          text: 'This is a sample of how a continuous',
           startMs: 0,
           endMs: 1_000,
           phase: 'partial',
         },
         {
           streamEpoch: 1,
-          resultId: 'local-fake-1',
-          text: 'Microphone PCM reached the local stream client.',
+          resultId: 'local-1',
+          text: 'This is a sample of how a continuous live transcript will look.',
           startMs: 0,
           endMs: 1_000,
           phase: 'final-observed',
@@ -570,7 +572,9 @@ function setupStreamingJourney(identity: 'owner' | 'other' | 'unauthenticated' =
     },
 
     createCapture: (onChunk) => ({
-      async start() {
+      async acquire() {},
+      async pauseProcessing() {},
+      async startProcessing() {
         captureStarted();
 
         for (let frame = 0; frame < 10; frame += 1) {
@@ -847,7 +851,7 @@ describe('Option A streaming failure and recovery integration', () => {
     }
   });
 
-  it('INT-012: prevents provider connection and capture when authorization is rejected', async () => {
+  it('INT-012: prevents provider connection and PCM processing when authorization is rejected', async () => {
     const test = setupStreamingJourney('other');
 
     try {
@@ -864,7 +868,7 @@ describe('Option A streaming failure and recovery integration', () => {
       expect(test.openedUrls).toHaveLength(0);
 
       expect(test.captureStarted).not.toHaveBeenCalled();
-      expect(test.captureStopped).not.toHaveBeenCalled();
+      expect(test.captureStopped).toHaveBeenCalledOnce();
 
       expect(test.captions).toHaveLength(0);
 
@@ -984,7 +988,7 @@ describe('Option A repository failure integration', () => {
       expect(test.openedUrls).toHaveLength(0);
 
       expect(test.captureStarted).not.toHaveBeenCalled();
-      expect(test.captureStopped).not.toHaveBeenCalled();
+      expect(test.captureStopped).toHaveBeenCalledOnce();
       expect(test.captions).toHaveLength(0);
 
       expect(test.repository.sessions.get(SESSION_ID)).toMatchObject({
@@ -1032,7 +1036,7 @@ describe('Option A repository failure integration', () => {
       await test.adapter.stop();
     }
 
-    expect(test.captureStopped).toHaveBeenCalledOnce();
+    expect(test.captureStopped).toHaveBeenCalledTimes(2);
     expect(test.sockets[0]?.readyState).toBe(3);
     expect(test.clients.at(-1)?.state).toBe('closed');
   });

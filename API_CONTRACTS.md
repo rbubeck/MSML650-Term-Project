@@ -1,6 +1,6 @@
 # Phase 1 Application Contracts
 
-Status: minimum integration contract and owner-review baseline. API prefix: `/v1`. Zod schemas exist for the proposed Phase 1 surface, and `POST /v1/sessions/{sessionId}/stream-url` is implemented and development-smoke-verified; the other HTTP routes remain unimplemented.
+API prefix: `/v1`. The shared Lambda implements create, stream URL issuance, and segment upload. The remaining route entries describe the target contract. See the [release guide](docs/team/RELEASE_GUIDE.md) for implementation and deployment status.
 
 Zod schemas in `packages/contracts` are the source of truth once implemented. This file fixes the shared Phase 1 semantics so owners do not invent local variants. Amazon EventStream is a provider protocol internal to `packages/stream-client`, not an application WebSocket contract.
 
@@ -9,7 +9,7 @@ Zod schemas in `packages/contracts` are the source of truth once implemented. Th
 - Every route requires a Cognito access token validated by API Gateway.
 - Lambda derives owner identity from validated claims and never accepts `userId` as authorization evidence.
 - IDs and cursors are opaque. Foreign resources return the same safe response as missing resources.
-- `Idempotency-Key` is required on session creation and final-segment upload. Exact syntax and expiry are finalized in Zod/schema review.
+- `Idempotency-Key` is required on session creation and final-segment upload. The shared Lambda accepts 1–128 letters, digits, dots, underscores, or hyphens and uses a 24-hour receipt window, as documented in [ADR-013](docs/adr/013-shared-session-control-lambda.md).
 - Responses containing a signed URL use `Cache-Control: no-store` and must never be logged or persisted.
 - Stable errors use `{ "error": { "code": "STRING_CODE", "message": "safe message" } }`.
 - Minimum error codes are `UNAUTHORIZED`, `NOT_FOUND`, `INVALID_INPUT`, `STATE_CONFLICT`, `RATE_LIMITED`, `CAPACITY_LIMIT`, `SIGNING_FAILED`, and `INTERNAL_ERROR`.
@@ -72,7 +72,7 @@ Each final carries:
 
 The request idempotency key and `(sessionId, streamEpoch, resultId)` prevent retry duplication. A repeated identical upload acknowledges the existing record; conflicting reuse returns `STATE_CONFLICT`. Provider IDs and text help ordering/deduplication but do not prove provider origin.
 
-The response identifies every accepted or previously saved final so the UI can move it from `final-observed` to `save-acknowledged`.
+Successful responses identify each final as `SAVED` or `DUPLICATE` so the UI can mark it `save-acknowledged`. A conflicting batch returns HTTP `409 STATE_CONFLICT` and commits no writes for that request.
 
 The [AWS storage handoff](docs/aws-storage.md) documents the standalone development `POST /segments` smoke endpoint. It accepts one segment with `streamId`, `startTime`, and `endTime` and returns a simple message. The Phase 1 client continues to use `POST /v1/sessions/{sessionId}/segments` and the shared Zod contract. Migration of development test records is `TBD`.
 

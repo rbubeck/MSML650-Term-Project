@@ -27,6 +27,12 @@ export interface StreamUrlHandlerDependencies {
   readonly repository: SessionRepository;
   readonly signer: TranscribeUrlSigner;
   readonly clock: Clock;
+  /** Durable compositions record issuance before releasing a capability. */
+  readonly recordIssuance?: (
+    ownerId: string,
+    sessionId: string,
+    epoch: number,
+  ) => Promise<'ISSUED' | 'NOT_FOUND' | 'STATE_CONFLICT'>;
   /** Defaults to allowing every request: real limits are undecided. */
   readonly rateLimiter?: RateLimiter;
   /** Defaults to a logger that records nothing. */
@@ -142,6 +148,17 @@ export function createStreamUrlHandler(deps: StreamUrlHandlerDependencies): Stre
         return reject('SIGNING_FAILED');
       }
 
+      if (deps.recordIssuance) {
+        if (clock.now().getTime() >= Date.parse(response.data.expiresAt)) {
+          return reject('SIGNING_FAILED');
+        }
+        const issued = await deps.recordIssuance(
+          identity.ownerId,
+          sessionId.data,
+          allocation.streamEpoch,
+        );
+        if (issued !== 'ISSUED') return reject(issued);
+      }
       logger.log('stream_url_issued');
       return jsonResponse(200, response.data);
     } catch {

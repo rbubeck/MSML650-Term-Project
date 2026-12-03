@@ -2172,3 +2172,41 @@ These results establish local regression behavior only.
 Deployed persistence, history retrieval, ownership isolation,
 integrated transcription performance, and one-hour reliability
 remain subject to subsequent release validation.
+
+## 17. CloudWatch Monitoring and Alerting
+
+### Monitoring Dashboard
+
+The existing `CloudScribe-Production` CloudWatch dashboard was updated on December 3, 2026, in `us-east-2` using the CloudScribe-MonitoringTester role.
+
+| Service | Monitored metrics |
+| --- | --- |
+| Lambda | Errors, Throttles, Invocations, Duration, ConcurrentExecutions |
+| API Gateway | Count, 4xx, 5xx, Latency, IntegrationLatency |
+| DynamoDB | ConsumedReadCapacityUnits, ConsumedWriteCapacityUnits, ReadThrottleEvents, WriteThrottleEvents for both Sessions and Segments tables |
+
+The dashboard contains three widgets monitoring 18 metric series with five-minute reporting periods. Count metrics use Sum, latency and duration metrics use Average, and concurrent executions use Maximum.
+
+The deployment owner confirmed that the monitored DynamoDB tables are used by the deployed Lambda function.
+
+### CloudWatch Alarms
+
+| Alarm | Threshold |
+| --- | --- |
+| CloudScribe-Lambda-Errors | At least one error |
+| CloudScribe-Lambda-Throttles | At least one throttle |
+| CloudScribe-API-5xx | At least one server error |
+| CloudScribe-Sessions-Throttling | At least one throttled request |
+| CloudScribe-Segments-Throttling | At least one throttled request |
+
+All five alarms were created using five-minute periods, Sum statistics, one out of one evaluation datapoints, and non-breaching missing-data treatment.
+
+Alarm notification actions were configured to use the CloudScribe-Alerts SNS topic. The deployment owner confirmed his email subscription.
+
+### Verification and Limitations
+
+All three dashboard widgets displayed historical metric data. Four alarms reported OK immediately following configuration, while the most recently created alarm reported insufficient data.
+
+The monitoring role cannot independently inspect the SNS topic. The console also displayed an unresolved action-muting status error. Actual notification delivery has not been independently verified.
+
+No production failures were deliberately induced to test notification delivery. Historical metrics are preliminary observations and do not establish sustained-load performance or production reliability guarantees.

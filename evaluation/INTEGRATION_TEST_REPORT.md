@@ -2089,3 +2089,157 @@ authorized AWS acceptance.
 Full application acceptance remains pending implementation completion,
 stereo defect remediation, durable persistence validation, and integrated
 performance testing.
+
+## 16. December 3 Regression Testing
+
+### Test Environment
+
+- Implementation revision: `14977c4`
+- Environment: Windows, WSL, Node.js, Vitest 5.0.5
+- Browser: Microsoft Edge
+- Execution mode: Local automated testing and mock browser testing
+- No AWS resources were accessed during regression testing.
+
+### Standard Validation Results
+
+| Validation | Result |
+| --- | --- |
+| Dependency installation | Passed |
+| Formatting | Failed: five frontend files |
+| ESLint | Passed |
+| TypeScript | Passed |
+| Automated tests | 234/234 passed |
+| Test suites | 31/31 passed |
+| Production builds | Passed |
+
+The standard automated suite completed in 32.23 seconds.
+All 13 existing cross-package integration tests passed.
+
+The full `npm run check` command stopped at the formatting stage.
+Remaining validation stages were executed independently.
+
+Dependency installation reported ten moderate and one critical
+vulnerability. The production frontend build also reported a
+521.17 kB minified JavaScript bundle exceeding the 500 kB warning
+threshold. No dependency or production code changes were made.
+
+### Expanded Regression Results
+
+The preserved integrated stereo regression patch was temporarily
+applied, excluding the component test file that had changed since
+the original review. Its three persistence-status diagnostics were
+subsequently appended to the updated component test.
+
+| Execution | Total | Passed | Failed |
+| --- | ---: | ---: | ---: |
+| Expanded regression suite | 285 | 281 | 4 |
+| Targeted component suite | 4 | 2 | 2 |
+| Combined unique tests | 288 | 282 | 6 |
+
+The combined result excludes the component test executed in both
+runs and represents a calculated pass rate of 97.92%, not a single
+combined test execution.
+
+### Defect Regression Status
+
+| Defect | Severity | Status | Evidence |
+| --- | --- | --- | --- |
+| BUG-001 | Low | Unresolved | System audio meter remains elevated after external sharing termination. |
+| BUG-002 | Medium | Unresolved | Concurrent stop requests generate two flush requests instead of one. |
+| BUG-003 | Medium | Unresolved | Startup succeeds when display audio ends during microphone acquisition. |
+| BUG-004 | Medium | Unresolved | AudioContext close is not called after worklet initialization or resume failure. |
+| BUG-005 | High | Diagnostics passed | Both previously failing stream shutdown cleanup tests now pass. |
+| BUG-006 | High | Unresolved | Document reports Saved despite earlier failed or unacknowledged transcript blocks. |
+
+The updated component also passes its source-labeling test,
+including the absence of an incorrect resume indicator between
+sources within the same stream epoch.
+
+### Conclusions and Limitations
+
+Five previously reported defects remain reproducible. BUG-005
+passes its automated regression diagnostics, although physical
+browser resource cleanup has not been independently verified.
+
+BUG-001 demonstrates stale UI state rather than continued audio
+capture. BUG-006 demonstrates misleading persistence status
+rather than confirmed transcript data loss.
+
+All temporary regression test modifications were removed after
+execution. The original diagnostic patch remains preserved.
+
+These results establish local regression behavior only.
+Deployed persistence, history retrieval, ownership isolation,
+integrated transcription performance, and one-hour reliability
+remain subject to subsequent release validation.
+
+## 17. CloudWatch Monitoring and Alerting
+
+### Monitoring Dashboard
+
+The existing `CloudScribe-Production` CloudWatch dashboard was updated on December 3, 2026, in `us-east-2` using the CloudScribe-MonitoringTester role.
+
+| Service | Monitored metrics |
+| --- | --- |
+| Lambda | Errors, Throttles, Invocations, Duration, ConcurrentExecutions |
+| API Gateway | Count, 4xx, 5xx, Latency, IntegrationLatency |
+| DynamoDB | ConsumedReadCapacityUnits, ConsumedWriteCapacityUnits, ReadThrottleEvents, WriteThrottleEvents for both Sessions and Segments tables |
+
+The dashboard contains three widgets monitoring 18 metric series with five-minute reporting periods. Count metrics use Sum, latency and duration metrics use Average, and concurrent executions use Maximum.
+
+The deployment owner confirmed that the monitored DynamoDB tables are used by the deployed Lambda function.
+
+### CloudWatch Alarms
+
+| Alarm | Threshold |
+| --- | --- |
+| CloudScribe-Lambda-Errors | At least one error |
+| CloudScribe-Lambda-Throttles | At least one throttle |
+| CloudScribe-API-5xx | At least one server error |
+| CloudScribe-Sessions-Throttling | At least one throttled request |
+| CloudScribe-Segments-Throttling | At least one throttled request |
+
+All five alarms were created using five-minute periods, Sum statistics, one out of one evaluation datapoints, and non-breaching missing-data treatment.
+
+Alarm notification actions were configured to use the CloudScribe-Alerts SNS topic. The deployment owner confirmed his email subscription.
+
+### Verification and Limitations
+
+All three dashboard widgets displayed historical metric data. Four alarms reported OK immediately following configuration, while the most recently created alarm reported insufficient data.
+
+The monitoring role cannot independently inspect the SNS topic. The console also displayed an unresolved action-muting status error. Actual notification delivery has not been independently verified.
+
+No production failures were deliberately induced to test notification delivery. Historical metrics are preliminary observations and do not establish sustained-load performance or production reliability guarantees.
+
+## 18. Final Local Integration Validation — December 3, 2026
+
+### Persistence and Ownership Integration Tests
+
+Two additional cross-package integration tests were implemented using the real frontend API client, shared control Lambda, and DynamoDB repository with simulated AWS services.
+
+| Test ID | Coverage | Result |
+|---|---|---|
+| INT-014 | Session creation, streaming authorization, final acknowledgment, completion, history retrieval, and transcript export | PASS |
+| INT-015 | Ownership isolation, unauthorized deletion rejection, owner deletion, record cleanup, and post-deletion history exclusion | PASS |
+
+All 15 cross-package integration tests now pass.
+
+### Full Repository Validation
+
+| Validation | Result |
+|---|---|
+| Formatting | PASS |
+| ESLint | PASS |
+| Type checking | PASS |
+| Automated tests | 237/237 PASS |
+| Test files | 31/31 PASS |
+| Test execution duration | 28.96 seconds |
+| Production build | PASS |
+
+The existing frontend bundle-size warning remains nonblocking. A one-line frontend import extension correction was required for cross-package TypeScript compatibility; no application logic was modified.
+
+### Limitations
+
+The integration tests use simulated AWS services and do not independently establish deployed DynamoDB or S3 persistence, real Cognito authentication, or production reliability. The standard suite excludes the temporary expanded regression diagnostics described in Section 16. Five previously reported defects remain unverified as resolved. Deployed end-to-end validation, integrated performance measurements, and sustained-session reliability testing remain outstanding.
+
+The planned local integration testing scope is complete.

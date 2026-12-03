@@ -2089,3 +2089,86 @@ authorized AWS acceptance.
 Full application acceptance remains pending implementation completion,
 stereo defect remediation, durable persistence validation, and integrated
 performance testing.
+
+## 16. December 3 Regression Testing
+
+### Test Environment
+
+- Implementation revision: `14977c4`
+- Environment: Windows, WSL, Node.js, Vitest 5.0.5
+- Browser: Microsoft Edge
+- Execution mode: Local automated testing and mock browser testing
+- No AWS resources were accessed during regression testing.
+
+### Standard Validation Results
+
+| Validation | Result |
+| --- | --- |
+| Dependency installation | Passed |
+| Formatting | Failed: five frontend files |
+| ESLint | Passed |
+| TypeScript | Passed |
+| Automated tests | 234/234 passed |
+| Test suites | 31/31 passed |
+| Production builds | Passed |
+
+The standard automated suite completed in 32.23 seconds.
+All 13 existing cross-package integration tests passed.
+
+The full `npm run check` command stopped at the formatting stage.
+Remaining validation stages were executed independently.
+
+Dependency installation reported ten moderate and one critical
+vulnerability. The production frontend build also reported a
+521.17 kB minified JavaScript bundle exceeding the 500 kB warning
+threshold. No dependency or production code changes were made.
+
+### Expanded Regression Results
+
+The preserved integrated stereo regression patch was temporarily
+applied, excluding the component test file that had changed since
+the original review. Its three persistence-status diagnostics were
+subsequently appended to the updated component test.
+
+| Execution | Total | Passed | Failed |
+| --- | ---: | ---: | ---: |
+| Expanded regression suite | 285 | 281 | 4 |
+| Targeted component suite | 4 | 2 | 2 |
+| Combined unique tests | 288 | 282 | 6 |
+
+The combined result excludes the component test executed in both
+runs and represents a calculated pass rate of 97.92%, not a single
+combined test execution.
+
+### Defect Regression Status
+
+| Defect | Severity | Status | Evidence |
+| --- | --- | --- | --- |
+| BUG-001 | Low | Unresolved | System audio meter remains elevated after external sharing termination. |
+| BUG-002 | Medium | Unresolved | Concurrent stop requests generate two flush requests instead of one. |
+| BUG-003 | Medium | Unresolved | Startup succeeds when display audio ends during microphone acquisition. |
+| BUG-004 | Medium | Unresolved | AudioContext close is not called after worklet initialization or resume failure. |
+| BUG-005 | High | Diagnostics passed | Both previously failing stream shutdown cleanup tests now pass. |
+| BUG-006 | High | Unresolved | Document reports Saved despite earlier failed or unacknowledged transcript blocks. |
+
+The updated component also passes its source-labeling test,
+including the absence of an incorrect resume indicator between
+sources within the same stream epoch.
+
+### Conclusions and Limitations
+
+Five previously reported defects remain reproducible. BUG-005
+passes its automated regression diagnostics, although physical
+browser resource cleanup has not been independently verified.
+
+BUG-001 demonstrates stale UI state rather than continued audio
+capture. BUG-006 demonstrates misleading persistence status
+rather than confirmed transcript data loss.
+
+All temporary regression test modifications were removed after
+execution. The original diagnostic patch remains preserved.
+
+These results establish local regression behavior only.
+Deployed persistence, history retrieval, ownership isolation,
+integrated transcription performance, and one-hour reliability
+remain subject to subsequent release validation.

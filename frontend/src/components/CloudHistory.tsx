@@ -5,8 +5,25 @@ import { cognitoAuth } from '../auth/cognito';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { ContinuousTranscript } from './ContinuousTranscript';
+import './cloudHistory.css';
 
 const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
+const recordingTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
+const recordingDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const sessionDateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+function sessionLabel({ title, createdAt }: { title: string; createdAt: string }) {
+  const created = new Date(createdAt);
+  return title === 'Untitled session'
+    ? {
+        title: `Recording at ${recordingTime.format(created)}`,
+        date: recordingDate.format(created),
+      }
+    : { title, date: sessionDateTime.format(created) };
+}
 
 function CloudTranscript({ sessionId }: { sessionId: string }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
@@ -59,16 +76,22 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
       phase: 'save-acknowledged' as const,
       streamEpoch: segment.streamEpoch,
     })) ?? [];
+  const label = detail && sessionLabel(detail);
 
   return (
     <>
-      {detail && (
+      {detail && label && (
         <>
-          <div className="detail-top">
-            <h2>{detail.title}</h2>
-          </div>
+          <header className="cloud-history-heading">
+            <h2>{label.title}</h2>
+            <p>
+              <time dateTime={detail.createdAt}>{label.date}</time> · {detail.languageCode}
+            </p>
+          </header>
           {captions.length > 0 ? (
-            <ContinuousTranscript captions={captions} context="history" />
+            <div className="cloud-history-reader">
+              <ContinuousTranscript captions={captions} context="history" />
+            </div>
           ) : (
             <p className="padded-muted">No saved text yet.</p>
           )}
@@ -86,7 +109,7 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
       )}
       {!loading && (error || detail?.segments.nextCursor) && (
         <button
-          className="secondary small"
+          className="secondary small cloud-history-action"
           onClick={() => {
             setLoading(true);
             setError(undefined);
@@ -102,7 +125,7 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
 }
 
 export function CloudHistory({ initialSessionId }: { initialSessionId: string }) {
-  const [sessionId, setSessionId] = useState(initialSessionId);
+  const [selectedSessionId, setSessionId] = useState(initialSessionId);
   const [page, setPage] = useState<SessionPage | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -130,33 +153,38 @@ export function CloudHistory({ initialSessionId }: { initialSessionId: string })
     };
   }, [cursor, attempt]);
 
+  const sessionId = selectedSessionId || page?.items[0]?.sessionId;
+
   return (
     <>
       <div className="page-heading">
         <h1>Transcript history</h1>
       </div>
-      <div className="history-layout">
+      <div className="history-layout cloud-history">
         <section className="panel history-list" aria-label="Saved sessions">
           <div className="history-items">
-            {page?.items.map((session) => (
-              <button
-                type="button"
-                className={`history-item ${sessionId === session.sessionId ? 'active' : ''}`}
-                key={session.sessionId}
-                aria-pressed={sessionId === session.sessionId}
-                onClick={() => setSessionId(session.sessionId)}
-              >
-                <span className="history-icon">
-                  <FileText size={19} />
-                </span>
-                <span className="history-label">
-                  <strong>{session.title}</strong>
-                  <small>
-                    {new Date(session.createdAt).toLocaleDateString()} · {session.languageCode}
-                  </small>
-                </span>
-              </button>
-            ))}
+            {page?.items.map((session) => {
+              const label = sessionLabel(session);
+              return (
+                <button
+                  type="button"
+                  className={`history-item ${sessionId === session.sessionId ? 'active' : ''}`}
+                  key={session.sessionId}
+                  aria-pressed={sessionId === session.sessionId}
+                  onClick={() => setSessionId(session.sessionId)}
+                >
+                  <span className="history-icon">
+                    <FileText size={19} />
+                  </span>
+                  <span className="history-label">
+                    <strong>{label.title}</strong>
+                    <small>
+                      <time dateTime={session.createdAt}>{label.date}</time>
+                    </small>
+                  </span>
+                </button>
+              );
+            })}
             {loading && (
               <p className="padded-muted" role="status">
                 Loading sessions…
@@ -189,7 +217,9 @@ export function CloudHistory({ initialSessionId }: { initialSessionId: string })
           {sessionId ? (
             <CloudTranscript key={sessionId} sessionId={sessionId} />
           ) : (
-            <p className="padded-muted">Select a session to read its transcript.</p>
+            <p className="padded-muted">
+              {loading ? 'Loading transcript history…' : 'Your transcripts will appear here.'}
+            </p>
           )}
         </section>
       </div>

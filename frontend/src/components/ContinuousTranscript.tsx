@@ -38,13 +38,13 @@ export function ContinuousTranscript({
 
   useEffect(() => {
     const scroller = scrollRef.current;
-    if (!scroller || !followLatest) return;
+    if (!scroller || !followLatest || context === 'history') return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [captions, active, followLatest]);
+  }, [captions, active, context, followLatest]);
 
   const updateFollowState = (): void => {
     const scroller = scrollRef.current;
-    if (!scroller) return;
+    if (!scroller || context === 'history') return;
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     setFollowLatest(distanceFromBottom < 48);
   };

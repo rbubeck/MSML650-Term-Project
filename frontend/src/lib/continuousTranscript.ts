@@ -1,4 +1,3 @@
-
 import type { CaptionPhase, CaptionView } from './viewModels';
 
 export interface TranscriptBlock {
@@ -50,22 +49,13 @@ function blockPhase(finals: readonly CaptionView[]): TranscriptBlock['phase'] {
  * Provider revisions are deduplicated by result ID.
  * Interim text remains inline with the current speaker's block.
  */
-export function composeTranscriptBlocks(
-  captions: readonly CaptionView[],
-): TranscriptBlock[] {
-  const byId = new Map<
-    string,
-    { caption: CaptionView; index: number }
-  >();
+export function composeTranscriptBlocks(captions: readonly CaptionView[]): TranscriptBlock[] {
+  const byId = new Map<string, { caption: CaptionView; index: number }>();
 
   captions.forEach((caption, index) => {
     const prior = byId.get(caption.id)?.caption;
 
-    if (
-      prior &&
-      prior.phase !== 'partial' &&
-      caption.phase === 'partial'
-    ) {
+    if (prior && prior.phase !== 'partial' && caption.phase === 'partial') {
       return;
     }
 
@@ -74,8 +64,7 @@ export function composeTranscriptBlocks(
 
   const ordered = [...byId.values()].sort(
     (left, right) =>
-      (left.caption.streamEpoch ?? 0) -
-        (right.caption.streamEpoch ?? 0) ||
+      (left.caption.streamEpoch ?? 0) - (right.caption.streamEpoch ?? 0) ||
       left.caption.timestampMs - right.caption.timestampMs ||
       left.index - right.index,
   );
@@ -89,8 +78,7 @@ export function composeTranscriptBlocks(
     if (
       previous &&
       previousCaption &&
-      (previousCaption.streamEpoch ?? 0) ===
-        (caption.streamEpoch ?? 0) &&
+      (previousCaption.streamEpoch ?? 0) === (caption.streamEpoch ?? 0) &&
       previousCaption.speaker === caption.speaker
     ) {
       previous.push(caption);
@@ -100,13 +88,9 @@ export function composeTranscriptBlocks(
   }
 
   return groups.map((group, index) => {
-    const finals = group.filter(
-      (caption) => caption.phase !== 'partial',
-    );
+    const finals = group.filter((caption) => caption.phase !== 'partial');
 
-    const partials = group.filter(
-      (caption) => caption.phase === 'partial',
-    );
+    const partials = group.filter((caption) => caption.phase === 'partial');
 
     const first = group[0]!;
 
@@ -115,12 +99,8 @@ export function composeTranscriptBlocks(
       speaker: first.speaker,
       streamEpoch: first.streamEpoch ?? 0,
       startMs: first.timestampMs,
-      finalText: joinTranscriptText(
-        finals.map((caption) => caption.text),
-      ),
-      partialText: joinTranscriptText(
-        partials.map((caption) => caption.text),
-      ),
+      finalText: joinTranscriptText(finals.map((caption) => caption.text)),
+      partialText: joinTranscriptText(partials.map((caption) => caption.text)),
       phase: blockPhase(finals),
     };
   });

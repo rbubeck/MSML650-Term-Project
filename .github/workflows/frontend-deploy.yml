@@ -1,0 +1,95 @@
+name: CloudScribe frontend
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudscribe-frontend-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Build and package the AWS frontend
+        if: github.ref == 'refs/heads/main' && vars.CLOUDSCRIBE_DEPLOY_ENABLED == 'true'
+        env:
+          VITE_APP_MODE: aws
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_COGNITO_USER_POOL_ID: ${{ vars.VITE_COGNITO_USER_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.VITE_COGNITO_CLIENT_ID }}
+          VITE_COGNITO_REGION: ${{ vars.VITE_COGNITO_REGION }}
+        run: |
+          : "${VITE_API_BASE_URL:?Set the VITE_API_BASE_URL repository variable}"
+          : "${VITE_COGNITO_USER_POOL_ID:?Set the VITE_COGNITO_USER_POOL_ID repository variable}"
+          : "${VITE_COGNITO_CLIENT_ID:?Set the VITE_COGNITO_CLIENT_ID repository variable}"
+          : "${VITE_COGNITO_REGION:?Set the VITE_COGNITO_REGION repository variable}"
+          npm run build --workspace @live-transcription/frontend
+          test -f frontend/dist/index.html
+          (cd frontend/dist && zip -qr "$RUNNER_TEMP/cloudscribe-frontend.zip" .)
+      - name: Save the deployment ZIP
+        if: github.ref == 'refs/heads/main' && vars.CLOUDSCRIBE_DEPLOY_ENABLED == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cloudscribe-frontend
+          path: ${{ runner.temp }}/cloudscribe-frontend.zip
+          if-no-files-found: error
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && vars.CLOUDSCRIBE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    env:
+      AMPLIFY_APP_ID: ${{ vars.AMPLIFY_APP_ID }}
+      AMPLIFY_BRANCH: production
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: cloudscribe-frontend
+      - uses: aws-actions/configure-aws-credentials@v6.3.1
+        with:
+          aws-region: us-east-2
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
+      - name: Deploy the ZIP to Amplify Hosting
+        run: |
+          : "${AMPLIFY_APP_ID:?Set the AMPLIFY_APP_ID repository variable}"
+          target=(--app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH")
+          deployment=$(aws amplify create-deployment "${target[@]}" --output json)
+          job_id=$(jq -er '.jobId' <<< "$deployment")
+          zip_url=$(jq -er '.zipUploadUrl' <<< "$deployment")
+          echo "::add-mask::$zip_url"
+          curl --silent --show-error --fail --max-time 120 --upload-file cloudscribe-frontend.zip "$zip_url"
+          aws amplify start-deployment "${target[@]}" --job-id "$job_id" > /dev/null
+
+          for ((attempt = 1; attempt <= 60; attempt++)); do
+            status=$(aws amplify get-job "${target[@]}" --job-id "$job_id" --query 'job.summary.status' --output text)
+            echo "Amplify job $job_id: $status"
+            case "$status" in
+              SUCCEED) exit 0 ;;
+              FAILED|CANCELLED) exit 1 ;;
+            esac
+            sleep 10
+          done
+
+          echo "::error::Timed out waiting for Amplify job $job_id"
+          exit 1

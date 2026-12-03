@@ -1,6 +1,6 @@
 # Phase 1 Application Contracts
 
-API prefix: `/v1`. The shared Lambda implements create, stream URL issuance, and segment upload. The remaining route entries describe the target contract. See the [release guide](docs/team/RELEASE_GUIDE.md) for implementation and deployment status.
+API prefix: `/v1`. The shared Lambda implements create, stream URL issuance, segment upload, completion, and deletion. List, detail, and rename describe the target contract. See the [release guide](docs/team/RELEASE_GUIDE.md) for implementation and deployment status.
 
 Zod schemas in `packages/contracts` are the source of truth once implemented. This file fixes the shared Phase 1 semantics so owners do not invent local variants. Amazon EventStream is a provider protocol internal to `packages/stream-client`, not an application WebSocket contract.
 
@@ -81,6 +81,10 @@ The [AWS storage handoff](docs/aws-storage.md) documents the standalone developm
 The browser calls completion only after sending the provider end frame and settling uploads for finals it observed. `COMPLETED` means the API has closed the application session over its acknowledged records; it does not prove the browser uploaded every provider final.
 
 History returns only owner-checked, acknowledged finals with `client-uploaded` provenance. Partials never appear.
+
+With transcript export enabled, completion returns the same session response after the S3 object and export marker are saved. If export fails, the API returns `500 INTERNAL_ERROR`. Calling completion again resumes the export for the same closed session and preserves its original `completedAt`. See [ADR-014](docs/adr/014-transcript-export.md).
+
+Delete hides the session immediately and returns `204` after the transcript file and session records are removed. If cleanup fails, the owner can retry the same DELETE. Later DELETEs after successful cleanup return `404`. An unexpired create key for the deleted session returns `409` until its original expiry.
 
 ## Deferred contracts
 

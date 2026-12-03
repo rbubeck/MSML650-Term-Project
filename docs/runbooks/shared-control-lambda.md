@@ -1,0 +1,46 @@
+# Shared control Lambda deployment
+
+This artifact handles session creation, stream URL issuance, and final uploads. Review [ADR-013](../adr/013-shared-session-control-lambda.md) with the affected owners and confirm the approved development account, Region, cost bound, and rollback owner before deploying.
+
+## Build and upload
+
+From the repository root with Node 24 and npm 11:
+
+```bash
+npm ci
+npm run bundle:control --workspace @live-transcription/api
+(cd backend/api/dist/control && zip -j cloudscribe-control.zip index.mjs)
+```
+
+Upload `backend/api/dist/control/cloudscribe-control.zip` to the approved Lambda. Use Node.js 24.x and `index.handler`. Preserve the current artifact and configuration or publish a rollback version before replacing the working signer. Coordinate the code and configuration update so the API does not serve the new handler with missing settings.
+
+| Environment variable | Development value |
+| --- | --- |
+| `SESSIONS_TABLE` | Name of the existing Sessions table (`userId` and `sessionKey`, both String) |
+| `SEGMENTS_TABLE` | Name of the existing Segments table (`sessionId` and `segmentKey`, both String) |
+| `ALLOWED_LANGUAGE_CODES` | `en-US` by default; comma-separated if reviewed |
+| `STREAM_URL_EXPIRY_SECONDS` | `60` by default |
+
+Lambda supplies `AWS_REGION` and runtime credentials. The new entry point does not use the fixed owner or smoke session variables. Remove them from the durable configuration after retaining the rollback configuration privately. Existing smoke session rows are not imported. Create a new session through the API.
+
+## AWS wiring
+
+1. On the Lambda execution role, allow `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:ConditionCheckItem` on the exact Sessions and Segments table ARNs. Allow `dynamodb:UpdateItem` on Sessions only. Retain the existing Transcribe WebSocket signing and CloudWatch logging permissions. [AWS transaction permissions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html)
+2. In Sessions, confirm TTL is unconfigured or already uses `expiresAt`. Enable TTL for `expiresAt` following the approved retention policy. Only receipts written by this handler include this attribute. If a different TTL attribute is already active, review existing records and configuration before changing it. The API enforces expiration even without TTL cleanup.
+3. In the control HTTP API, attach `POST /v1/sessions`, `POST /v1/sessions/{sessionId}/stream-url`, and `POST /v1/sessions/{sessionId}/segments` to the shared function with proxy payload version 2.0. Attach the verified Cognito JWT authorizer to each route. Verify the Lambda resource policy allows calls from all three routes on the intended API and stage.
+4. Allow the approved frontend HTTPS origin, `POST`, and `authorization`, `content-type`, and `idempotency-key` in API Gateway CORS. Deploy to the intended stage if auto-deploy is off. Keep request bodies, bearer tokens, and signed URLs out of logs.
+
+## Verify the integrated backend
+
+Use a confirmed Cognito test account and its **access token** in the `Authorization: Bearer …` header. Use the stage invoke URL as the base. Keep credentials and signed URLs out of shell history, logs, and shared evidence.
+
+| Order | Request | Expected result |
+| --- | --- | --- |
+| 1 | `POST /v1/sessions`, header `Idempotency-Key: <unique-create-key>`, body `{"languageCode":"en-US"}` | `201`, a new `sessionId`, state `CREATED`, epoch `0`. The same key and body replay the original response. |
+| 2 | `POST /v1/sessions/<sessionId>/stream-url`, empty body or `{}` | `200`, a short-lived Transcribe URL and the issued `streamEpoch`. |
+| 3 | `POST /v1/sessions/<sessionId>/segments`, header `Idempotency-Key: <unique-save-key>`, body `{"segments":[{"streamEpoch":1,"resultId":"synthetic-1","startMs":0,"endMs":500,"text":"Synthetic integration check."}]}` | Use the actual epoch from step 2. Expect `200` with `SAVED`. Repeat the same key and body for the original acknowledgment; repeat with a new key for `DUPLICATE`. |
+| 4 | Change the text while reusing the same epoch/result identity; try the upload with a second user's token | Expect `409` for conflicting text and `404` for the foreign session. Verify the original item was preserved. |
+
+## Verify the hosted frontend
+
+Build and deploy the [frontend](../../frontend/README.md) using the control API stage URL and Cognito settings. Sign in, choose an audio source, and select **Start transcription**. In the browser Network tab, confirm that `POST /v1/sessions` returns `201` before `/stream-url` returns `200`. Speak a short synthetic phrase and verify that finals reach `/segments` and the UI shows **Saved** after acknowledgment. Select **Stop** and confirm capture ends, then start again to confirm a new session is created. Keep tokens, signed URLs, and transcript text out of shared evidence. Completion, history, and deletion remain separate changes.

@@ -17,11 +17,15 @@
   "scripts": {
     "build": "npm run build --workspace @live-transcription/contracts && tsc --project tsconfig.build.json",
     "bundle:smoke": "npm run build && esbuild dist/smoke-test-lambda.js --bundle --platform=node --target=node24 --format=esm --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --sourcemap --outfile=dist/smoke/index.mjs",
+    "bundle:control": "npm run build && esbuild dist/control-lambda.js --bundle --platform=node --target=node24 --format=esm --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/control/index.mjs",
     "typecheck": "tsc --project tsconfig.json",
     "test": "vitest run --root ../.. backend/api"
   },
   "dependencies": {
     "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/client-dynamodb": "^3.1184.0",
+    "@aws-sdk/client-s3": "^3.1184.0",
+    "@aws-sdk/lib-dynamodb": "^3.1184.0",
     "@live-transcription/contracts": "*",
     "@smithy/protocol-http": "^5.6.2",
     "@smithy/signature-v4": "^5.7.5"

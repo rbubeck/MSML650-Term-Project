@@ -12,7 +12,7 @@ This handoff records the standalone `us-east-2` segment-save Lambda and its repo
 
 The tables were reportedly created with Console defaults. Verify billing mode, provisioned capacity if applicable, encryption, point-in-time recovery, TTL, and deletion protection in DynamoDB. Use `describe-table` for the key schema and table settings. [DynamoDB table inspection](https://docs.aws.amazon.com/cli/latest/reference/dynamodb/describe-table.html)
 
-ADR-011 defers S3 transcript exports beyond Phase 1. The existing bucket was intended to be private, general purpose, and in `us-east-2`, with all Block Public Access settings enabled, Bucket owner enforced (ACLs disabled), versioning disabled, and SSE-S3 default encryption. Verify these settings in S3 Properties and Permissions, including the bucket policy and public access status. The segment Lambda only uses DynamoDB. [S3 configuration checks](https://docs.aws.amazon.com/AmazonS3/latest/userguide/GettingStartedS3CLI.html)
+ADR-011 defers S3 transcript exports beyond Phase 1. On December 2, 2026, the S3 Console showed the transcript bucket in `us-east-2`, with Block all public access on, versioning disabled, and SSE-S3 default encryption. The current AWS sign-in could not inspect the bucket policy or Object Ownership. The standalone segment Lambda only uses DynamoDB. [S3 configuration checks](https://docs.aws.amazon.com/AmazonS3/latest/userguide/GettingStartedS3CLI.html)
 
 ## Save endpoint
 
@@ -43,6 +43,24 @@ The Lambda validates the payload first, then derives the owner from `requestCont
 | `200` | `Segment saved successfully` |
 
 DynamoDB errors fail the Lambda invocation. The handler uses an unconditional `PutItem`, so a repeat with the same key writes to the same row and a changed payload can replace it. Use identical payloads for retry tests. Treat uploads as client-supplied text and keep partials in the browser.
+
+## Transcript export on Finish
+
+The integrated control Lambda uses `TRANSCRIPTS_BUCKET` for private transcript exports. Add these permissions to its existing role:
+
+| Resource | Additional actions |
+| --- | --- |
+| Sessions table | `dynamodb:Query`, `dynamodb:BatchWriteItem`, `dynamodb:DeleteItem` |
+| Segments table | `dynamodb:Query`, `dynamodb:BatchWriteItem` |
+| Transcript bucket's `transcripts/*` objects | `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` |
+
+Register `POST /v1/sessions/{sessionId}/complete` and `DELETE /v1/sessions/{sessionId}` with the Cognito authorizer and the control Lambda's payload v2 integration.
+
+Finish writes one SSE-S3 encrypted UTF-8 file at `transcripts/<sessionId>.txt`. A retry uses the same key. Delete hides the session, then removes the file and its DynamoDB finals. Verify the bucket has never had versioning enabled before deployment, since ordinary S3 deletion leaves historical versions intact in a versioned bucket. [ADR-014](adr/014-transcript-export.md) [S3 DeleteObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)
+
+After deployment and approval for the development smoke test, run `bash backend/api/scripts/check-transcript-export.sh` from the repository root. The script signs in a Cognito test user, uploads synthetic text, and pauses after Finish so you can check the S3 object before it deletes the test session. Refresh the S3 console afterward to confirm the object is gone.
+
+**December 2, 2026 AWS smoke.** With one synthetic test session, Finish and its retry returned `200` with the same completion timestamp. Delete returned `204` and its retry returned `404`. A lookup of the exact test object in the S3 Console confirmed it was absent after deletion. Browser integration remains a separate check.
 
 ## Evidence and next checks
 

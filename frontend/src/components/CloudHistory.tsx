@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { SessionDetail } from '@live-transcription/contracts';
+import { transcriptLines, type SessionDetail } from '@live-transcription/contracts';
 import { cognitoAuth } from '../auth/cognito';
+import { sourceLabel } from '../lib/sourceLabels';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { ContinuousTranscript } from './ContinuousTranscript';
@@ -24,7 +25,13 @@ function sessionLabel({ title, createdAt }: { title: string; createdAt: string }
     : { title, date: sessionDateTime.format(created) };
 }
 
-function CloudTranscript({ sessionId }: { sessionId: string }) {
+function CloudTranscript({
+  sessionId,
+  displayName,
+}: {
+  sessionId: string;
+  displayName?: string | undefined;
+}) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -69,11 +76,16 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
   const captions =
     detail?.segments.items.map((segment) => ({
       id: `${segment.streamEpoch}:${segment.resultId}`,
-      speaker: 'Source not saved',
+      speaker: segment.source ? sourceLabel(segment.source, displayName) : 'Source not saved',
+      lines: transcriptLines(
+        segment,
+        segment.source ? sourceLabel(segment.source, displayName) : undefined,
+      ),
       timestampMs: segment.startMs,
       text: segment.text,
       phase: 'save-acknowledged' as const,
       streamEpoch: segment.streamEpoch,
+      streamOffsetMs: segment.streamOffsetMs,
     })) ?? [];
   const label = detail && sessionLabel(detail);
 
@@ -125,6 +137,7 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
 
 export function CloudHistory({
   initialSessionId,
+  displayName,
   onOpenLibrary,
 }: {
   initialSessionId: string;
@@ -135,7 +148,11 @@ export function CloudHistory({
     <div className="history-layout cloud-history library-reader-only">
       <section className="panel history-detail" aria-label="Saved transcript">
         {initialSessionId ? (
-          <CloudTranscript key={initialSessionId} sessionId={initialSessionId} />
+          <CloudTranscript
+            key={initialSessionId}
+            sessionId={initialSessionId}
+            displayName={displayName}
+          />
         ) : (
           <div className="library-empty">
             <p>Select a recording from Transcript library.</p>

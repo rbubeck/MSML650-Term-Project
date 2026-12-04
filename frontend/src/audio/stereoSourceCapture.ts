@@ -48,6 +48,9 @@ export class StereoSourceCapture {
       if (!display.getAudioTracks().some((track) => track.readyState === 'live')) {
         throw new Error('No tab audio was shared. Enable Share tab audio in the picker.');
       }
+      // Listen for display termination before the microphone await, so an ended
+      // track during that wait is not missed.
+      for (const track of display.getTracks()) track.addEventListener('ended', this.handleEnded);
       // Audio sharing comes first; microphone permission follows.
       const microphone = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -56,8 +59,11 @@ export class StereoSourceCapture {
         microphone.getTracks().forEach((track) => track.stop());
         return;
       }
+      if (!display.getAudioTracks().some((track) => track.readyState === 'live')) {
+        microphone.getTracks().forEach((track) => track.stop());
+        throw new Error('Tab audio ended while the microphone was being acquired.');
+      }
       this.microphone = microphone;
-      for (const track of display.getTracks()) track.addEventListener('ended', this.handleEnded);
       for (const track of microphone.getAudioTracks())
         track.addEventListener('ended', this.handleEnded);
       this.acquired = true;
@@ -136,6 +142,7 @@ export class StereoSourceCapture {
       if (this.closed) throw new Error('Stereo capture was canceled.');
       this.running = true;
     } catch (error) {
+      await this.releaseAudioResources();
       await this.stop();
       throw error;
     }
@@ -154,6 +161,16 @@ export class StereoSourceCapture {
       ]);
     }
     this.flushResolve = undefined;
+    await this.releaseAudioResources();
+  }
+
+  /**
+   * Tears down whatever audio-processing resources were allocated, regardless of
+   * `running`. Unlike pauseProcessing, this must also run when startProcessing
+   * fails before `running` is ever set, so a partially initialized AudioContext
+   * is not leaked.
+   */
+  private async releaseAudioResources(): Promise<void> {
     for (const node of this.nodes) node.disconnect();
     this.nodes.length = 0;
     this.processor?.disconnect();

@@ -26,11 +26,17 @@ function setup(selection: { microphone: boolean; system: boolean }, finalOnStop 
   const onFailure = vi.fn();
   const onDisconnected = vi.fn();
   let nextId = 0;
+  let nextStreamOffset = 0;
   const emitters: Partial<Record<AudioSource, (chunk: PcmChunk) => void>> = {};
   const adapter = new SeparateStreamAdapter({
     selection,
-    requestCapability: async () => {
-      steps.push('capability');
+    startStreamClock: () => {
+      const offset = nextStreamOffset;
+      nextStreamOffset += 120;
+      return offset;
+    },
+    requestCapability: async (_sessionId, source) => {
+      steps.push(`capability-${source}`);
       return { url: 'wss://local-test.invalid', streamEpoch: ++nextId };
     },
     createCapture: (source, onChunk, onStatus) => {
@@ -54,8 +60,10 @@ function setup(selection: { microphone: boolean; system: boolean }, finalOnStop 
     createTransport: (handlers) => {
       const thisTransport = sent.length;
       sent.push([]);
+      let streamEpoch = 0;
       const transport: StreamTransport = {
         start: async (options) => {
+          streamEpoch = options.streamEpoch;
           handlers.onFinal?.({
             isPartial: false,
             streamEpoch: options.streamEpoch,
@@ -73,11 +81,12 @@ function setup(selection: { microphone: boolean; system: boolean }, finalOnStop 
           if (finalOnStop) {
             handlers.onFinal?.({
               isPartial: false,
-              streamEpoch: nextId,
+              streamEpoch,
               resultId: 'drained-result',
               text: 'Final produced during stop',
               startMs: 1000,
               endMs: 2000,
+              speakerTurns: [{ offset: 0, startMs: 1000, speaker: 0 }],
             });
           }
         },
@@ -103,13 +112,18 @@ describe('independent microphone and system-audio transcription paths', () => {
     );
   });
   it('acquires both sources before awaiting stream capabilities and never mixes PCM', async () => {
-    const t = setup({ microphone: true, system: true });
+    const t = setup({ microphone: true, system: true }, true);
     await t.adapter.start('owned-test-session', {
       onCaption: t.caption,
       onFailure: t.onFailure,
       onDisconnected: t.onDisconnected,
     });
-    expect(t.steps.slice(0, 2)).toEqual(['acquire-system', 'acquire-microphone']);
+    expect(t.steps).toEqual([
+      'acquire-system',
+      'acquire-microphone',
+      'capability-system',
+      'capability-microphone',
+    ]);
     expect(t.sent).toHaveLength(2);
     expect(t.sent[0]).toEqual([22]);
     expect(t.sent[1]).toEqual([11]);
@@ -117,6 +131,20 @@ describe('independent microphone and system-audio transcription paths', () => {
     expect(t.caption).toHaveBeenCalledWith(expect.objectContaining({ source: 'microphone' }));
     expect(t.onFailure).not.toHaveBeenCalled();
     await t.adapter.stop();
+    for (const [source, streamEpoch, streamOffsetMs] of [
+      ['system', 1, 0],
+      ['microphone', 2, 120],
+    ] as const) {
+      expect(t.caption).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source,
+          streamEpoch,
+          streamOffsetMs,
+          resultId: 'drained-result',
+          speakerTurns: [{ offset: 0, startMs: 1000, speaker: 0 }],
+        }),
+      );
+    }
     expect(t.steps).toContain('stop-system');
     expect(t.steps).toContain('stop-microphone');
   });
@@ -160,7 +188,7 @@ describe('independent microphone and system-audio transcription paths', () => {
     await t.adapter.resume();
     t.emitters.system?.(PCM(22));
     t.emitters.microphone?.(PCM(11));
-    expect(t.steps.filter((step) => step === 'capability')).toHaveLength(2);
+    expect(t.steps.filter((step) => step.startsWith('capability-'))).toHaveLength(2);
     expect(t.sent).toHaveLength(2);
     expect(t.sent[0]).toEqual([22, 0, 22]);
     expect(t.sent[1]).toEqual([11, 0, 11]);

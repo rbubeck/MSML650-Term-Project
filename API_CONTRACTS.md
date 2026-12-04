@@ -61,6 +61,8 @@ The reviewed Zod response must contain only:
 
 It never contains an AWS secret key or derived signing key. The initial proposed connection-start expiry is 60 seconds. Reconnect always requests a fresh response.
 
+The optional stream URL body can select stereo channel identification with `{"channels":2}` or mono speaker diarization with `{"speakerDiarization":true}`. The shared request schema rejects combining them. An empty body still requests regular mono.
+
 ## Final segment upload
 
 Each final carries:
@@ -69,6 +71,9 @@ Each final carries:
 - provider `resultId`
 - provider-relative `startMs` and `endMs`
 - non-empty bounded `text`
+- optional `source` of `microphone` or `system`
+- optional `speakerTurns` for either audio source, ordered by UTF-16 text offset, with provider-relative `startMs` and an optional zero-based `speaker`. Speaker numbers are scoped to one stream epoch. An absent speaker identifies an unattributed turn.
+- optional `streamOffsetMs`, the browser-relative start of the stream used to align concurrent sources. Provider times remain relative to their stream.
 
 The request idempotency key and `(sessionId, streamEpoch, resultId)` prevent retry duplication. A repeated identical upload acknowledges the existing record; conflicting reuse returns `STATE_CONFLICT`. Provider IDs and text help ordering/deduplication but do not prove provider origin.
 

@@ -37,12 +37,16 @@ function isTranscribeWebSocketUrl(value: string): boolean {
 
 /**
  * POST /v1/sessions/{sessionId}/stream-url body. Language and audio settings are
- * fixed when the session is created, so the client sends nothing here.
+ * fixed when the session is created. The request can select a stream attribution mode.
  */
-export const requestStreamUrlRequestSchema = z.strictObject({
-  /** Request independent left/right transcription; omit for original mono API. */
-  channels: z.literal(2).optional(),
-});
+export const requestStreamUrlRequestSchema = z
+  .strictObject({
+    channels: z.literal(2).optional(),
+    speakerDiarization: z.literal(true).optional(),
+  })
+  .refine(({ channels, speakerDiarization }) => !(channels && speakerDiarization), {
+    message: 'Speaker diarization requires a mono stream.',
+  });
 export type RequestStreamUrlRequest = z.infer<typeof requestStreamUrlRequestSchema>;
 
 /**

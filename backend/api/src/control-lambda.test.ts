@@ -135,10 +135,33 @@ function fixture() {
           : 0;
         const row = finals[index];
         if (!row) return { Items: [] };
-        const { streamEpoch, resultId, startMs, endMs, text, provenance, sessionId, segmentKey } =
-          row;
+        const {
+          streamEpoch,
+          resultId,
+          startMs,
+          endMs,
+          text,
+          provenance,
+          sessionId,
+          segmentKey,
+          source,
+          speakerTurns,
+          streamOffsetMs,
+        } = row;
         return {
-          Items: [{ streamEpoch, resultId, startMs, endMs, text, provenance }],
+          Items: [
+            {
+              streamEpoch,
+              resultId,
+              startMs,
+              endMs,
+              text,
+              provenance,
+              ...(source ? { source } : {}),
+              ...(speakerTurns ? { speakerTurns } : {}),
+              ...(streamOffsetMs === undefined ? {} : { streamOffsetMs }),
+            },
+          ],
           ...(index + 1 < finals.length ? { LastEvaluatedKey: { sessionId, segmentKey } } : {}),
         };
       }
@@ -351,6 +374,71 @@ describe('durable shared Lambda', () => {
     });
     expect((await f.call(deleteRoute, undefined, null)).statusCode).toBe(204);
     await expect(ownerApi.renameSession(id, { title: 'Cannot restore' })).rejects.toThrow('404');
+  });
+
+  it('signs mono diarization and retains source and speaker attribution in history and export', async () => {
+    const f = fixture();
+    await f.create();
+    expect((await f.call(signRoute, { channels: 2, speakerDiarization: true })).statusCode).toBe(
+      400,
+    );
+    expect((await f.call(signRoute)).statusCode).toBe(200);
+    expect(f.sign).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ speakerDiarization: true }),
+    );
+    const second = await f.call(signRoute, { speakerDiarization: true });
+    expect(f.sign).toHaveBeenLastCalledWith(expect.objectContaining({ speakerDiarization: true }));
+    expect(JSON.parse(second.body)).toMatchObject({ streamEpoch: 2, channels: 1 });
+
+    const mic = {
+      ...final,
+      source: 'microphone',
+      streamOffsetMs: 0,
+      text: 'Hello. Yes.',
+      speakerTurns: [
+        { offset: 0, startMs: final.startMs, speaker: 0 },
+        { offset: 7, startMs: final.endMs, speaker: 1 },
+      ],
+    };
+    const system = {
+      ...final,
+      streamEpoch: 2,
+      streamOffsetMs: 5,
+      source: 'system',
+      text: 'Playback. Agreed.',
+      speakerTurns: [
+        { offset: 0, startMs: final.startMs, speaker: 0 },
+        { offset: 10, startMs: final.endMs, speaker: 1 },
+      ],
+    };
+    const malformed = { ...mic, speakerTurns: [{ offset: 1, startMs: final.startMs, speaker: 0 }] };
+    expect((await f.upload([malformed])).statusCode).toBe(400);
+    expect((await f.upload([mic, system])).statusCode).toBe(200);
+
+    const duplicate = await f.upload([mic], 'duplicate-key');
+    expect(JSON.parse(duplicate.body)).toMatchObject({ results: [{ status: 'DUPLICATE' }] });
+    const changedSpeaker = {
+      ...mic,
+      speakerTurns: [{ offset: 0, startMs: final.startMs, speaker: 2 }],
+    };
+    const conflict = await f.upload([changedSpeaker], 'changed-key');
+    expect(conflict.statusCode).toBe(409);
+    const changedOffset = { ...system, streamOffsetMs: 6 };
+    expect((await f.upload([changedOffset], 'offset-conflict')).statusCode).toBe(409);
+
+    const detail = await f.history('GET /v1/sessions/{sessionId}', 'owner');
+    expect(JSON.parse(detail.body).segments.items).toMatchObject([mic, system]);
+
+    expect((await f.call(completeRoute, {}, null)).statusCode).toBe(200);
+    expect(f.writeTranscript).toHaveBeenCalledWith(
+      id,
+      [
+        '[0.000s] Microphone: Hello. Yes.',
+        '[0.005s] Speaker 1: Playback.',
+        '[0.015s] Speaker 2: Agreed.',
+      ].join('\n'),
+      expect.any(Function),
+    );
   });
 
   it('pages saved history in transcript order and limits it to the owner', async () => {

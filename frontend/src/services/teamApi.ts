@@ -118,14 +118,25 @@ export class TeamApi {
     return this.request('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}`);
   }
   /** Validated short-lived provider capability. Never log or store the URL. */
-  async requestStreamCapability(sessionId: string): Promise<StreamUrlResponse> {
+  async requestStreamCapability(
+    sessionId: string,
+    speakerDiarization = false,
+  ): Promise<StreamUrlResponse> {
     const response = await this.request(
       'POST',
       '/v1/sessions/' + encodeURIComponent(sessionId) + '/stream-url',
+      speakerDiarization ? { speakerDiarization: true } : undefined,
     );
     const parsed = streamUrlResponseSchema.safeParse(response);
     if (!parsed.success || parsed.data.sessionId !== sessionId) {
       throw new Error('The stream authorization response was invalid.');
+    }
+    if (
+      speakerDiarization &&
+      (parsed.data.channels !== 1 ||
+        new URL(parsed.data.url).searchParams.get('show-speaker-label') !== 'true')
+    ) {
+      throw new Error('The deployed API did not enable speaker identification.');
     }
     return parsed.data;
   }

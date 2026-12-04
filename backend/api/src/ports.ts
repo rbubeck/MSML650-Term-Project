@@ -50,6 +50,7 @@ export interface SignTranscribeUrlInput {
   readonly expiresInSeconds: number;
   /** Absent means original mono stream. */
   readonly channels?: 2;
+  readonly speakerDiarization?: true;
   /** Signing time. The URL expires `expiresInSeconds` after this instant. */
   readonly signingDate: Date;
 }

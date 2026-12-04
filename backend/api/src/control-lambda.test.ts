@@ -118,7 +118,8 @@ function fixture() {
             Items: [...items.values()].filter(
               (row) =>
                 row['userId'] === ExpressionAttributeValues?.[':owner'] &&
-                row['kind'] === 'SESSION' &&
+                typeof row['sessionKey'] === 'string' &&
+                row['sessionKey'].startsWith(String(ExpressionAttributeValues?.[':prefix'])) &&
                 row['state'] !== 'DELETING',
             ),
           };
@@ -339,6 +340,15 @@ describe('durable shared Lambda', () => {
     const next = await f.history(detail, 'owner', { limit: '1', cursor: segments.nextCursor });
     expect(JSON.parse(next.body).segments.items).toMatchObject([{ text: 'Second' }]);
     expect((await f.history(list, 'owner', { cursor: segments.nextCursor })).statusCode).toBe(400);
+
+    const ownerRows = [...f.items.values()].filter((row) => row['userId'] === 'owner');
+    expect(ownerRows.some((row) => row['kind'] === 'ISSUED_EPOCH')).toBe(true);
+    expect(ownerRows.some((row) => row['kind'] === 'RECEIPT')).toBe(true);
+    expect(
+      ownerRows.filter(
+        (row) => row['kind'] === 'SESSION' && String(row['sessionKey']).startsWith('session#'),
+      ),
+    ).toHaveLength(1);
   });
 
   it('completes an owned session once and closes it to new streaming and saves', async () => {

@@ -1273,7 +1273,14 @@ export function App() {
           )}
 
           {page === 'history' && config.mode === 'aws' && (
-            <CloudHistory key={account.label} initialSessionId={selectedId} />
+            <CloudHistory
+              key={account.label}
+              initialSessionId={selectedId}
+              onSessionDeleted={(id) => {
+                setSelectedId((current) => (current === id ? '' : current));
+                setToast('Transcript deleted.');
+              }}
+            />
           )}
           {page === 'history' && config.mode === 'mock' && (
             <>

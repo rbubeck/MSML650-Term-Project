@@ -1,5 +1,8 @@
 import {
   createSessionRequestSchema,
+  renameSessionRequestSchema,
+  type RenameSessionRequest,
+  type Session,
   sessionDetailSchema,
   sessionPageSchema,
   sessionSchema,
@@ -80,12 +83,16 @@ export class TeamApi {
     if (!parsed.success) throw new Error('The session creation response was invalid.');
     return parsed.data;
   }
-  renameSession(sessionId: string, unapprovedRequestShape: unknown): Promise<unknown> {
-    return this.request(
+  async renameSession(sessionId: string, body: RenameSessionRequest): Promise<Session> {
+    const response = await this.request(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sessionId)}`,
-      unapprovedRequestShape,
+      renameSessionRequestSchema.parse(body),
     );
+    const parsed = sessionSchema.safeParse(response);
+    if (!parsed.success || parsed.data.sessionId !== sessionId)
+      throw new Error('The rename response was invalid.');
+    return parsed.data;
   }
   async uploadFinalSegments(sessionId: string, body: UploadSegmentsRequest, key: string) {
     const request = uploadSegmentsRequestSchema.safeParse(body);

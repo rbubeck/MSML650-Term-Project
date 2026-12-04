@@ -3,6 +3,9 @@ import {
   confirmResetPassword,
   confirmSignUp,
   fetchAuthSession,
+  fetchUserAttributes,
+  updateUserAttribute,
+  deleteUserAttributes,
   getCurrentUser,
   resetPassword,
   signIn,
@@ -34,7 +37,19 @@ function configure(): void {
 
 export interface AccountView {
   label: string;
+  displayName?: string;
   mode: 'demo' | 'cognito';
+}
+
+async function accountView(label: string): Promise<AccountView> {
+  // Do not prevent sign-in if an existing pool does not grant profile reads.
+  try {
+    const attributes = await fetchUserAttributes();
+    const displayName = attributes['name']?.trim();
+    return displayName ? { label, displayName, mode: 'cognito' } : { label, mode: 'cognito' };
+  } catch {
+    return { label, mode: 'cognito' };
+  }
 }
 
 /**
@@ -48,10 +63,7 @@ export const cognitoAuth = {
     try {
       const user = await getCurrentUser();
 
-      return {
-        label: user.username,
-        mode: 'cognito',
-      };
+      return await accountView(user.username);
     } catch {
       return null;
     }
@@ -69,10 +81,7 @@ export const cognitoAuth = {
       throw new Error('Additional sign-in step required; ask your team to configure the flow.');
     }
 
-    return {
-      label: email,
-      mode: 'cognito',
-    };
+    return accountView(email);
   },
 
   async register(email: string, password: string): Promise<void> {
@@ -121,6 +130,21 @@ export const cognitoAuth = {
       confirmationCode: code,
       newPassword,
     });
+  },
+
+  async saveDisplayName(value: string): Promise<void> {
+    configure();
+    const name = value.trim();
+    if (name.length > 80) throw new Error('Name is too long.');
+    if (!name) {
+      await deleteUserAttributes({ userAttributeKeys: ['name'] });
+      return;
+    }
+    const output = await updateUserAttribute({
+      userAttribute: { attributeKey: 'name', value: name },
+    });
+    if (output.nextStep.updateAttributeStep !== 'DONE')
+      throw new Error('Name update needs additional verification.');
   },
 
   async logout(): Promise<void> {

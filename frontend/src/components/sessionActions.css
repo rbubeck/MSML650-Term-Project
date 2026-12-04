@@ -1,0 +1,89 @@
+/* Sidebar session actions — works in both themes. */
+.session-action-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  position: relative;
+  gap: 2px;
+  border-radius: 8px;
+}
+.session-action-row > :is(.sidebar-session, .history-item) {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.session-action-row .history-label {
+  min-width: 0;
+  overflow: hidden;
+}
+.session-action-row .history-label strong {
+  overflow-wrap: anywhere;
+}
+.session-action-trigger {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  color: var(--cs-muted, #62666d);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+}
+.session-action-trigger:hover,
+.session-action-trigger[aria-expanded='true'] {
+  background: var(--cs-hover, #e9eaed);
+  color: var(--cs-ink, #202124);
+}
+.session-action-trigger:focus-visible,
+.session-action-menu button:focus-visible {
+  outline: 2px solid var(--cs-accent, #2864cc);
+  outline-offset: -2px;
+}
+.session-action-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 192px;
+  padding: 5px;
+  background: #fff;
+  color: #202124;
+  border: 1px solid #dedfe2;
+  box-shadow: 0 8px 30px #0002;
+  border-radius: 10px;
+}
+.session-action-menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  text-align: left;
+  font-size: 13px;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+.session-action-menu button:hover,
+.session-action-menu button:focus-visible {
+  background: #f0f1f3;
+}
+.session-action-menu .session-action-danger {
+  color: #bd2727;
+  border-top: 1px solid #e6e6e6;
+  border-radius: 0 0 6px 6px;
+}
+:root[data-theme='dark'] .session-action-menu {
+  background: #292c30;
+  color: #ededee;
+  border-color: #41444b;
+  box-shadow: 0 8px 30px #0006;
+}
+:root[data-theme='dark'] .session-action-menu button:hover,
+:root[data-theme='dark'] .session-action-menu button:focus-visible {
+  background: #383b40;
+}
+:root[data-theme='dark'] .session-action-menu .session-action-danger {
+  color: #ffaaa4;
+  border-color: #41444b;
+}

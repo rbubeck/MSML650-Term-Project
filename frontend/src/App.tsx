@@ -1,7 +1,22 @@
+import { Eye, EyeOff } from 'lucide-react';
+import { NameOnboarding, ProfileNameSettings } from './components/ProfilePersonalization';
+import { PasswordRequirements } from './components/PasswordRequirements';
+import {
+  configuredPolicy,
+  passwordMinimum,
+  passwordRules,
+  passwordFeedback,
+} from './auth/passwordPolicy';
+import { rememberVerifiedSignup, consumeVerifiedSignup } from './auth/freshSignup';
+import './profile-personalization.css';
+import { ThemeToggle } from './components/ThemeToggle';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import type { SessionPage } from '@live-transcription/contracts';
 import {
   Activity,
+  ArrowUpRight,
+  Users,
   AudioLines,
   BookOpen,
   Check,
@@ -36,6 +51,7 @@ import {
 import { cognitoAuth } from './auth/cognito';
 import type { AccountView } from './auth/cognito';
 import { config, hasCloudConfig, hasAuthConfig } from './config';
+import { sourceLabel } from './lib/sourceLabels';
 import { visualLevel } from './audio/sourceCapture';
 import { audioFormatLabel, audioSourceExplanation } from './audio/sourcePresentation';
 import {
@@ -46,6 +62,7 @@ import { createFakeTranscribeTransport } from './services/fakeTranscribeSocket';
 import type { CaptionPhase, CaptionView } from './lib/viewModels';
 import { ContinuousTranscript } from './components/ContinuousTranscript';
 import { CloudHistory } from './components/CloudHistory';
+import { SessionActions, type SessionChange } from './components/SessionActions';
 import { exportDemoTranscript, MockSessionStore } from './services/mockSessions';
 import { TeamApi } from './services/teamApi';
 import { LiveSession } from './services/liveSession';
@@ -70,12 +87,17 @@ function Banner({ children, tone = 'info' }: { children: ReactNode; tone?: 'info
   );
 }
 
-function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void }) {
+function AuthScreen({
+  onSignedIn,
+}: {
+  onSignedIn: (account: AccountView, freshSignup?: boolean) => void;
+}) {
   type AuthPage = 'login' | 'register' | 'confirm' | 'forgot' | 'reset';
 
   const [authPage, setAuthPage] = useState<AuthPage>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -83,6 +105,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
 
   function navigate(nextPage: AuthPage): void {
     setAuthPage(nextPage);
+    setShowPassword(false);
     setError('');
     setMessage('');
     setCode('');
@@ -92,6 +115,14 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (busy) return;
+    if (
+      (authPage === 'register' || authPage === 'reset') &&
+      configuredPolicy &&
+      passwordRules(password, configuredPolicy).some((rule) => !rule.met)
+    ) {
+      setError(passwordFeedback(password));
+      return;
+    }
 
     setBusy(true);
     setError('');
@@ -100,7 +131,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
     try {
       if (authPage === 'login') {
         const account = await cognitoAuth.login(email.trim(), password);
-        onSignedIn(account);
+        onSignedIn(account, consumeVerifiedSignup(email.trim()));
       } else if (authPage === 'register') {
         await cognitoAuth.register(email.trim(), password);
         setCode('');
@@ -109,6 +140,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
         setMessage('Check your email for the account verification code.');
       } else if (authPage === 'confirm') {
         await cognitoAuth.confirm(email.trim(), code.trim());
+        rememberVerifiedSignup(email.trim());
         setCode('');
         setPassword('');
         setAuthPage('login');
@@ -139,7 +171,7 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
           setError('The verification code has expired. Request a new code.');
           break;
         case 'InvalidPasswordException':
-          setError('The password does not meet your account password requirements.');
+          setError(passwordFeedback(password));
           break;
         case 'LimitExceededException':
           setError('Too many attempts. Please try again later.');
@@ -198,6 +230,9 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
 
   return (
     <div className="auth-page">
+      <div className="auth-theme-control">
+        <ThemeToggle />
+      </div>
       <div className="auth-visual">
         <div className="brand light">
           <span className="brand-mark">
@@ -288,19 +323,34 @@ function AuthScreen({ onSignedIn }: { onSignedIn: (account: AccountView) => void
                     {authPage === 'reset' ? 'New password' : 'Password'}
                   </label>
 
-                  <input
-                    id="password"
-                    type="password"
-                    autoComplete={authPage === 'login' ? 'current-password' : 'new-password'}
-                    placeholder={
-                      authPage === 'reset' ? 'Enter your new password' : 'Enter your password'
-                    }
-                    required
-                    minLength={authPage === 'login' ? undefined : 8}
-                    disabled={busy}
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                  />
+                  <div className="cs-password-field">
+                    <input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={authPage === 'login' ? 'current-password' : 'new-password'}
+                      placeholder={
+                        authPage === 'reset' ? 'Enter your new password' : 'Enter your password'
+                      }
+                      required
+                      minLength={authPage === 'login' ? undefined : passwordMinimum}
+                      aria-describedby={
+                        authPage === 'login' ? undefined : 'cs-password-requirements'
+                      }
+                      disabled={busy}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="cs-password-visibility"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      onClick={() => setShowPassword((visible) => !visible)}
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                  {authPage !== 'login' && <PasswordRequirements password={password} />}
                 </>
               )}
 
@@ -392,13 +442,20 @@ function EmptyTranscript() {
 
 export function App() {
   const [account, setAccount] = useState<AccountView | null>(null);
+  const [showNameOnboarding, setShowNameOnboarding] = useState(false);
   const [checkingSession, setCheckingSession] = useState(config.mode === 'aws' && hasAuthConfig);
   const [page, setPage] = useState<Page>('live');
-  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(
+    () => !window.matchMedia('(max-width: 760px)').matches,
+  );
   const [query, setQuery] = useState('');
   const storeRef = useRef(new MockSessionStore());
   const [version, setVersion] = useState(0);
-  const [selectedId, setSelectedId] = useState(config.mode === 'aws' ? '' : 'demo-architecture');
+  const [selectedId, setSelectedId] = useState('');
+  const [cloudSessions, setCloudSessions] = useState<SessionPage['items']>([]);
+  const [cloudHistoryStatus, setCloudHistoryStatus] = useState<'loading' | 'ready' | 'error'>(
+    'loading',
+  );
   const [renaming, setRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [toast, setToast] = useState('');
@@ -406,9 +463,16 @@ export function App() {
     'idle' | 'requesting' | 'recording' | 'paused' | 'error'
   >('idle');
   const [micError, setMicError] = useState('');
+  const [sharePickerHint, setSharePickerHint] = useState(false);
+  useEffect(() => {
+    const handleSharePickerHint = (event: Event) => {
+      setSharePickerHint((event as CustomEvent<boolean>).detail === true);
+    };
+    window.addEventListener('cloudscribe:share-picker-hint', handleSharePickerHint);
+    return () => window.removeEventListener('cloudscribe:share-picker-hint', handleSharePickerHint);
+  }, []);
   const [useMicrophone, setUseMicrophone] = useState(true);
   const [useSystemAudio, setUseSystemAudio] = useState(false);
-  const [consentGiven, setConsentGiven] = useState(false);
   const [micInputLevel, setMicInputLevel] = useState(0);
   const [systemInputLevel, setSystemInputLevel] = useState(0);
   const micDisplayLevel = visualLevel(micInputLevel);
@@ -438,6 +502,26 @@ export function App() {
   const refresh = () => setVersion((current) => current + 1);
 
   useEffect(() => {
+    if (config.mode !== 'aws' || !account) return;
+    let current = true;
+    const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
+    void api.listSessions().then(
+      (result) => {
+        if (!current) return;
+        setCloudSessions(result.items);
+        setCloudHistoryStatus('ready');
+      },
+      () => {
+        if (!current) return;
+        setCloudHistoryStatus('error');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [account, version]);
+
+  useEffect(() => {
     const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
       if (!micRef.current && !cloudSessionRef.current?.hasUnsavedFinals) return;
       event.preventDefault();
@@ -465,11 +549,23 @@ export function App() {
       setToast('Finalize the active transcript before leaving this session.');
       return;
     }
+    if (nextPage === 'history') {
+      setSelectedId(config.mode === 'aws' ? '' : (sessions[0]?.id ?? ''));
+    }
+    if (nextPage === 'live' && page !== 'live' && !cloudSessionRef.current && !micRef.current) {
+      setSelectedId('');
+      setLiveDemoCaptions([]);
+      setMicError('');
+      setMicStatus('idle');
+      for (const timer of timersRef.current) clearTimeout(timer);
+      timersRef.current = [];
+    }
     setPage(nextPage);
+    if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
   }
 
   function selectSession(id: string) {
-    if (micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
+    if (micStatus === 'requesting' || micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before opening another session.');
       return;
     }
@@ -477,27 +573,51 @@ export function App() {
     setPage('history');
     setLiveDemoCaptions([]);
     setRenaming(false);
+    if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
   }
 
   function newSession() {
-    if (micStatus === 'requesting' || micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
+    if (
+      micStatus === 'requesting' ||
+      micRef.current ||
+      cloudSessionRef.current?.createdSessionId ||
+      cloudSessionRef.current?.hasUnsavedFinals
+    ) {
       setToast('Finalize the active transcript before creating another session.');
       return;
     }
+    for (const timer of timersRef.current) clearTimeout(timer);
+    timersRef.current = [];
+    if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
     if (config.mode === 'aws') {
       cloudSessionRef.current = null;
       cloudStopped.current = false;
+      setSelectedId('');
       setLiveDemoCaptions([]);
       setMicStatus('idle');
       setMicError('');
       setPage('live');
       return;
     }
-    const created = storeRef.current.create();
-    setSelectedId(created.id);
+    setSelectedId('');
     setLiveDemoCaptions([]);
+    setMicStatus('idle');
+    setMicError('');
     captureRunRef.current = 0;
     setPage('live');
+  }
+
+  function cloudSessionChanged(change: SessionChange) {
+    if (change.kind === 'rename') {
+      setCloudSessions((items) =>
+        items.map((item) => (item.sessionId === change.session.sessionId ? change.session : item)),
+      );
+      setToast('Transcript renamed.');
+    } else {
+      setCloudSessions((items) => items.filter((item) => item.sessionId !== change.id));
+      if (selectedId === change.id) setSelectedId('');
+      setToast('Transcript deleted.');
+    }
     refresh();
   }
 
@@ -521,7 +641,7 @@ export function App() {
     refresh();
   }
 
-  async function toggleMicrophone() {
+  async function toggleMicrophone(groupMeeting?: boolean) {
     if (micStatus === 'requesting') return;
     if (micStatus === 'recording') {
       setMicStatus('requesting');
@@ -542,14 +662,13 @@ export function App() {
       setSystemInputLevel(0);
       return;
     }
-    if (!consentGiven) {
-      setMicError('Confirm participant notification and permission before starting.');
-      return;
-    }
-    if (!useMicrophone && !useSystemAudio) {
-      setMicError('Select Microphone, System audio, or both.');
-      return;
-    }
+    // Pass the mode directly from the click; React state updates are asynchronous.
+    // Do not await anything before adapter.start() requests browser permissions.
+    const microphone = groupMeeting === undefined ? useMicrophone : true;
+    const system = groupMeeting === undefined ? useSystemAudio : groupMeeting;
+    if (!microphone && !system) return;
+    setUseMicrophone(microphone);
+    setUseSystemAudio(system);
     if (config.mode === 'aws' && !hasCloudConfig) {
       setMicError(
         'Set VITE_API_BASE_URL to the deployed API Gateway URL before live transcription.',
@@ -579,6 +698,15 @@ export function App() {
       return;
     }
 
+    let targetSessionId = selectedId;
+    if (config.mode === 'mock' && groupMeeting !== undefined) {
+      for (const timer of timersRef.current) clearTimeout(timer);
+      timersRef.current = [];
+      targetSessionId = storeRef.current.create().id;
+      setSelectedId(targetSessionId);
+      setLiveDemoCaptions([]);
+      refresh();
+    }
     const captureRun = captureRunRef.current + 1;
     captureRunRef.current = captureRun;
     const api =
@@ -591,8 +719,8 @@ export function App() {
     const liveSession = cloudSessionRef.current;
 
     const adapter = new SeparateStreamAdapter({
-      selection: { microphone: useMicrophone, system: useSystemAudio },
-      stereo: config.mode === 'aws' && useMicrophone && useSystemAudio,
+      selection: { microphone, system },
+      stereo: config.mode === 'aws' && microphone && system,
       requestStereoCapability: async () => {
         if (!api || !liveSession) throw new Error('Cloud session creation is unavailable.');
         const capability = await api.requestStereoStreamCapability(await liveSession.ensure());
@@ -627,7 +755,7 @@ export function App() {
     micRef.current = adapter;
     try {
       // adapter.start() begins getDisplayMedia before its first await.
-      await adapter.start(selectedId, streamHandlers(adapter, captureRun, liveSession));
+      await adapter.start(targetSessionId, streamHandlers(adapter, captureRun, liveSession));
       if (micRef.current === adapter) setMicStatus('recording');
     } catch (error) {
       if (micRef.current !== adapter) return;
@@ -635,7 +763,25 @@ export function App() {
       await adapter.stop().catch(() => undefined);
       setMicInputLevel(0);
       setSystemInputLevel(0);
-      setMicError(error instanceof Error ? error.message : 'Unable to start transcription.');
+      const message = error instanceof Error ? error.message : '';
+      const name = error instanceof Error ? error.name : '';
+      if (/timeout starting video source/i.test(message) || name === 'NotReadableError') {
+        setMicError(
+          'The shared source or device could not start. Close other capture apps, then retry in Chrome or Edge. For meetings, share a browser tab with audio enabled.',
+        );
+      } else if (name === 'NotAllowedError' || name === 'AbortError') {
+        // Permission picker closed without starting capture.
+        setMicError('');
+        if (!cloudSessionRef.current?.createdSessionId && liveDemoCaptions.length === 0) {
+          cloudSessionRef.current = null;
+          cloudStopped.current = false;
+          setMicStatus('idle');
+          return;
+        }
+        // Keep an existing session available for reconnect or finish.
+      } else {
+        setMicError(message || 'Unable to start transcription.');
+      }
       setMicStatus('error');
     }
   }
@@ -650,7 +796,7 @@ export function App() {
         if (micRef.current !== adapter) return;
         const caption: CaptionView = {
           id: `${liveSession ? '' : `${event.source}:`}${event.streamEpoch}:${event.resultId}`,
-          speaker: event.source === 'microphone' ? 'You' : 'System audio',
+          speaker: sourceLabel(event.source, account?.displayName),
           timestampMs: event.startMs,
           text: event.text,
           phase: event.phase,
@@ -718,6 +864,7 @@ export function App() {
           setSelectedId(liveSession.createdSessionId);
           setLiveDemoCaptions([]);
           setToast('Transcript saved.');
+          refresh();
           setPage('history');
         } catch {
           setMicError('Recording stopped. Retry Finish to complete the transcript export.');
@@ -751,7 +898,11 @@ export function App() {
 
   function playMockCaptions() {
     if (config.mode !== 'mock') return;
-    const id = selectedId;
+    if (micRef.current || micStatus === 'requesting') return;
+    const id = storeRef.current.create().id;
+    setSelectedId(id);
+    setLiveDemoCaptions([]);
+    refresh();
     for (const timer of timersRef.current) clearTimeout(timer);
     timersRef.current = [];
     const base = Date.now();
@@ -822,10 +973,16 @@ export function App() {
     if (config.mode === 'aws') await cognitoAuth.logout();
     cloudSessionRef.current = null;
     cloudStopped.current = false;
-    if (config.mode === 'aws') setSelectedId('');
+    setSelectedId('');
+    setCloudSessions([]);
+    setCloudHistoryStatus('loading');
+    setPage('live');
+    for (const timer of timersRef.current) clearTimeout(timer);
+    timersRef.current = [];
     setLiveDemoCaptions([]);
     setMicStatus('idle');
     setMicError('');
+    setShowNameOnboarding(false);
     setAccount(null);
   }
 
@@ -852,13 +1009,47 @@ export function App() {
         <p>Checking sign-in session…</p>
       </div>
     );
-  if (!account) return <AuthScreen onSignedIn={setAccount} />;
+  if (!account)
+    return (
+      <AuthScreen
+        onSignedIn={(next, fresh) => {
+          setAccount(next);
+          setShowNameOnboarding(Boolean(fresh && !next.displayName?.trim()));
+        }}
+      />
+    );
 
-  const selectedDisplay: CaptionView[] =
-    page === 'live' && liveDemoCaptions.length > 0 ? liveDemoCaptions : (session?.captions ?? []);
+  async function savePreferredName(value: string): Promise<void> {
+    if (!account) throw new Error('Sign in first.');
+    const owner = account;
+    const displayName = value.trim();
+    if (displayName.length > 80) throw new Error('Name is too long.');
+    if (owner.mode === 'cognito') await cognitoAuth.saveDisplayName(displayName);
+    setAccount((current) =>
+      current === owner
+        ? {
+            label: owner.label,
+            mode: owner.mode,
+            ...(displayName ? { displayName } : {}),
+          }
+        : current,
+    );
+  }
+
+  const selectedDisplay = liveDemoCaptions;
+  const hasActiveWorkspace =
+    micStatus === 'requesting' ||
+    micStatus === 'recording' ||
+    micStatus === 'paused' ||
+    Boolean(micRef.current || cloudSessionRef.current?.createdSessionId) ||
+    liveDemoCaptions.length > 0;
+  const awaitingFinish = cloudStopped.current && Boolean(cloudSessionRef.current?.createdSessionId);
 
   return (
     <div className="app-frame">
+      {showNameOnboarding && (
+        <NameOnboarding onSave={savePreferredName} onSkip={() => setShowNameOnboarding(false)} />
+      )}
       <aside
         className={`sidebar ${sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed'}`}
         aria-label="Main navigation"
@@ -868,7 +1059,6 @@ export function App() {
             <AudioLines size={22} />
           </span>
           <span className="sidebar-copy">CloudScribe</span>
-          <span className="brand-version sidebar-copy">beta</span>
           <button
             className="sidebar-toggle"
             type="button"
@@ -912,10 +1102,58 @@ export function App() {
             );
           })}
         </nav>
+        {config.mode === 'aws' && (
+          <div className="sidebar-section sidebar-copy">
+            <div className="sidebar-section-heading">
+              <span>Recent sessions</span>
+            </div>
+            <div className="sidebar-session-list">
+              {cloudSessions.slice(0, 12).map((item) => (
+                <SessionActions
+                  key={item.sessionId}
+                  session={item}
+                  onChanged={cloudSessionChanged}
+                  onMessage={setToast}
+                  disabled={
+                    micStatus === 'requesting' ||
+                    Boolean(micRef.current || cloudSessionRef.current?.createdSessionId)
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`sidebar-session ${page === 'history' && selectedId === item.sessionId ? 'selected' : ''}`}
+                    onClick={() => selectSession(item.sessionId)}
+                    title={item.title}
+                  >
+                    <FileText size={15} />
+                    <span>
+                      {item.title === 'Untitled session'
+                        ? `Recording · ${new Date(item.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                        : item.title}
+                    </span>
+                  </button>
+                </SessionActions>
+              ))}
+              {cloudHistoryStatus === 'loading' && (
+                <p className="sidebar-hint" role="status">
+                  Loading sessions…
+                </p>
+              )}
+              {cloudHistoryStatus === 'error' && (
+                <button className="sidebar-session" onClick={refresh}>
+                  Retry history
+                </button>
+              )}
+              {cloudHistoryStatus === 'ready' && cloudSessions.length === 0 && (
+                <p className="sidebar-hint">Your saved sessions will appear here.</p>
+              )}
+            </div>
+          </div>
+        )}
         {sessions.length > 0 && (
           <div className="sidebar-section sidebar-copy">
             <div className="sidebar-section-heading">
-              <span>RECENT SESSIONS</span>
+              <span>Recent sessions</span>
               <MoreHorizontal size={16} />
             </div>
             <div className="sidebar-session-list">
@@ -944,7 +1182,7 @@ export function App() {
               <UserCircle size={23} />
             </div>
             <div>
-              <strong>{account.label}</strong>
+              <strong>{account.displayName || account.label}</strong>
               <small>{account.mode === 'demo' ? 'Demo account' : 'Cognito account'}</small>
             </div>
             <LogOut size={17} />
@@ -960,6 +1198,7 @@ export function App() {
             {page === 'live' ? 'Record' : page === 'history' ? 'Library' : 'Settings'}
           </div>
           <div className="topbar-right">
+            <ThemeToggle />
             <span className="top-label">
               <ShieldCheck size={15} /> {config.mode === 'mock' ? 'Demo mode' : 'Signed in'}
             </span>
@@ -1085,195 +1324,219 @@ export function App() {
           )}
 
           {page === 'live' && (
-            <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow accent">LIVE STUDIO</div>
-                  <h1>Live transcription</h1>
-                  <p>Select an audio source, start capture, and read one continuous transcript.</p>
-                </div>
-              </div>
-              <section className="panel live-workspace">
-                <header className="live-workspace-toolbar">
-                  <div className="live-workspace-status">
-                    <span
-                      className={`status-dot ${
-                        micStatus === 'recording'
-                          ? 'recording'
-                          : micStatus === 'paused'
-                            ? 'paused'
-                            : ''
-                      }`}
-                    />
-                    <div>
-                      <strong>
-                        {micStatus === 'recording'
-                          ? 'Recording'
-                          : micStatus === 'paused'
-                            ? 'Paused'
-                            : 'Ready'}
-                      </strong>
-                      <span>{audioFormatLabel(config.mode, audioSelection)}</span>
-                    </div>
-                  </div>
-                  <div className="live-session-actions">
-                    {(micStatus === 'recording' ||
-                      micStatus === 'paused' ||
-                      (micStatus === 'error' &&
-                        cloudSessionRef.current &&
-                        !cloudStopped.current)) && (
-                      <button className="secondary" onClick={() => void finishSession()}>
-                        <Square size={14} /> {config.mode === 'aws' ? 'Stop' : 'Finish'}
-                      </button>
-                    )}
+            <section
+              className={`recording-workspace ${hasActiveWorkspace ? 'recording-active' : 'recording-idle'}`}
+              aria-label="Recording workspace"
+            >
+              {!hasActiveWorkspace ? (
+                <div className="recording-launcher">
+                  <span className="launcher-mark">
+                    <AudioLines size={28} strokeWidth={1.8} />
+                  </span>
+                  <h1>
+                    {account.displayName?.trim()
+                      ? `Hi, ${account.displayName.trim()}. What are we transcribing today?`
+                      : 'What are we recording today?'}
+                  </h1>
+                  <div className="recording-choices" role="group" aria-label="Recording modes">
                     <button
-                      className={micStatus === 'recording' ? 'danger' : 'primary'}
-                      disabled={
-                        micStatus === 'requesting' ||
-                        (micStatus !== 'recording' &&
-                          (!consentGiven || (!useMicrophone && !useSystemAudio)))
-                      }
-                      onClick={() => void toggleMicrophone()}
+                      className="recording-choice"
+                      type="button"
+                      onClick={() => void toggleMicrophone(false)}
                     >
-                      {micStatus === 'recording' ? (
-                        <>
-                          <Pause size={16} /> Pause
-                        </>
-                      ) : (
-                        <>
-                          <Mic size={17} />
-                          {micStatus === 'requesting'
-                            ? 'Working…'
-                            : micStatus === 'paused'
-                              ? 'Resume'
-                              : micStatus === 'error' &&
-                                  cloudSessionRef.current &&
-                                  !cloudStopped.current
-                                ? 'Reconnect'
-                                : 'Start transcription'}
-                        </>
-                      )}
+                      <span className="choice-icon">
+                        <Mic size={21} strokeWidth={1.8} />
+                      </span>
+                      <span className="choice-copy">
+                        <strong>Record your voice</strong>
+                        <small>Capture your microphone during a meeting or on your own.</small>
+                      </span>
+                      <ArrowUpRight size={19} className="choice-arrow" />
+                    </button>
+                    <button
+                      className="recording-choice"
+                      type="button"
+                      onClick={() => void toggleMicrophone(true)}
+                    >
+                      <span className="choice-icon">
+                        <Users size={21} strokeWidth={1.8} />
+                      </span>
+                      <span className="choice-copy">
+                        <strong>Capture a group meeting</strong>
+                        <small>
+                          Capture your voice and audio from a meeting tab, desktop app, or screen.
+                        </small>
+                      </span>
+                      <ArrowUpRight size={19} className="choice-arrow" />
                     </button>
                   </div>
-                </header>
 
-                <div className="live-source-bar">
-                  <div className="live-source-options" role="group" aria-label="Audio sources">
-                    <label className={useMicrophone ? 'selected' : ''}>
-                      <input
-                        type="checkbox"
-                        checked={useMicrophone}
-                        disabled={
-                          micStatus === 'requesting' ||
-                          micStatus === 'recording' ||
-                          (micStatus === 'paused' && micRef.current !== null)
-                        }
-                        onChange={(event) => setUseMicrophone(event.target.checked)}
-                      />
-                      <Mic size={16} />
-                      <span>Microphone</span>
-                    </label>
-                    <label className={useSystemAudio ? 'selected' : ''}>
-                      <input
-                        type="checkbox"
-                        checked={useSystemAudio}
-                        disabled={
-                          micStatus === 'requesting' ||
-                          micStatus === 'recording' ||
-                          (micStatus === 'paused' && micRef.current !== null)
-                        }
-                        onChange={(event) => setUseSystemAudio(event.target.checked)}
-                      />
-                      <AudioLines size={16} />
-                      <span>System audio</span>
-                    </label>
-                  </div>
-                  <span className="live-source-help">
-                    {micRef.current && useSystemAudio
-                      ? 'System audio is selected for this session. Pause and Resume keep the same shared tab authorized.'
-                      : audioSourceExplanation(config.mode, audioSelection)}
-                  </span>
-                </div>
-
-                <div className="live-consent-row">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={consentGiven}
-                      disabled={micStatus === 'requesting' || micStatus === 'recording'}
-                      onChange={(event) => setConsentGiven(event.target.checked)}
-                    />
-                    <span>I have permission to transcribe this audio.</span>
-                  </label>
-                  <div className="live-levels" aria-label="Audio input levels">
-                    {useMicrophone && (
-                      <span title={`Microphone level ${Math.round(micDisplayLevel * 100)}%`}>
-                        Mic
-                        <i style={{ width: `${Math.max(4, micDisplayLevel * 100)}%` }} />
-                      </span>
-                    )}
-                    {useSystemAudio && (
-                      <span title={`System audio level ${Math.round(systemDisplayLevel * 100)}%`}>
-                        System
-                        <i style={{ width: `${Math.max(4, systemDisplayLevel * 100)}%` }} />
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {micError && (
-                  <div className="form-feedback live-error" role="alert">
-                    {micError}
-                  </div>
-                )}
-
-                <div className="live-document-shell" aria-live="polite">
-                  <ContinuousTranscript
-                    captions={selectedDisplay}
-                    active={micStatus === 'recording'}
-                    simulated={config.mode === 'mock'}
-                  />
-                </div>
-
-                <footer className="live-workspace-footer">
-                  <span>
-                    {config.mode === 'aws'
-                      ? 'Final text is saved as it arrives. Stop completes the transcript.'
-                      : 'Finish saves the transcript to the local demo history.'}
-                  </span>
-                  {config.mode === 'aws' &&
-                    liveDemoCaptions.some(({ phase }) => phase === 'save-failed') && (
-                      <button
-                        className="secondary small"
-                        onClick={() => {
-                          setMicError('');
-                          cloudSessionRef.current?.retryFailed();
-                        }}
-                      >
-                        Retry unsaved finals
-                      </button>
-                    )}
+                  {sharePickerHint && (
+                    <div className="share-picker-hint" role="status" aria-live="polite">
+                      <CircleAlert size={19} aria-hidden="true" />
+                      <div>
+                        <strong>Can&apos;t find your application?</strong>
+                        <p>
+                          Try opening the minimized application or share your entire screen with
+                          system audio enabled.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  <p className="recording-notice">
+                    Notify participants and obtain permission before recording.
+                  </p>
+                  {micError && (
+                    <p className="form-feedback launcher-error" role="alert">
+                      {micError}
+                    </p>
+                  )}
                   {config.mode === 'mock' && (
-                    <button className="secondary small" onClick={playMockCaptions}>
-                      <Sparkles size={14} /> Preview formatting
+                    <button
+                      type="button"
+                      className="quiet-link preview-link"
+                      onClick={playMockCaptions}
+                    >
+                      <Sparkles size={15} /> Preview transcript formatting
                     </button>
                   )}
-                  {config.mode === 'aws' &&
-                    cloudStopped.current &&
-                    cloudSessionRef.current?.createdSessionId &&
-                    !cloudSessionRef.current.hasUnsavedFinals &&
-                    micStatus !== 'requesting' && (
-                      <button className="secondary small" onClick={() => void finishSession()}>
-                        Retry Finish
-                      </button>
-                    )}
-                </footer>
-              </section>
-            </>
+                </div>
+              ) : (
+                <>
+                  <header className="recording-header">
+                    <div className="live-workspace-status">
+                      <span
+                        className={`status-dot ${micStatus === 'recording' ? 'recording' : micStatus === 'paused' ? 'paused' : 'pending'}`}
+                      />
+                      <div>
+                        <strong>
+                          {micStatus === 'recording'
+                            ? 'Recording'
+                            : micStatus === 'paused'
+                              ? 'Paused'
+                              : micStatus === 'requesting'
+                                ? 'Connecting…'
+                                : micStatus === 'error'
+                                  ? 'Capture interrupted'
+                                  : 'Session'}
+                        </strong>
+                        <span>{audioFormatLabel(config.mode, audioSelection)}</span>
+                      </div>
+                    </div>
+                    <div className="live-levels" aria-label="Audio input levels">
+                      {useMicrophone && (
+                        <span title={`Microphone level ${Math.round(micDisplayLevel * 100)}%`}>
+                          Mic
+                          <i style={{ width: `${Math.max(4, micDisplayLevel * 100)}%` }} />
+                        </span>
+                      )}
+                      {useSystemAudio && (
+                        <span
+                          title={`Meeting audio level ${Math.round(systemDisplayLevel * 100)}%`}
+                        >
+                          Meeting
+                          <i style={{ width: `${Math.max(4, systemDisplayLevel * 100)}%` }} />
+                        </span>
+                      )}
+                    </div>
+                  </header>
+                  {micError && (
+                    <div className="form-feedback live-error" role="alert">
+                      {micError}
+                    </div>
+                  )}
+                  <div className="live-document-shell" aria-live="polite">
+                    <ContinuousTranscript
+                      captions={selectedDisplay}
+                      active={micStatus === 'recording'}
+                      simulated={config.mode === 'mock'}
+                    />
+                  </div>
+                  <footer className="recording-dock">
+                    <div className="recording-dock-copy">
+                      <span>{useSystemAudio ? 'Group meeting' : 'Microphone'}</span>
+                      <small>
+                        {config.mode === 'aws'
+                          ? 'Final text is saved as it arrives.'
+                          : 'Demo · Finish saves locally.'}
+                      </small>
+                    </div>
+                    <div className="live-session-actions">
+                      {(micStatus === 'recording' ||
+                        micStatus === 'paused' ||
+                        (micStatus === 'error' &&
+                          (cloudSessionRef.current || liveDemoCaptions.length > 0)) ||
+                        (config.mode === 'mock' &&
+                          micStatus === 'idle' &&
+                          liveDemoCaptions.length > 0)) &&
+                        !awaitingFinish && (
+                          <button className="secondary" onClick={() => void finishSession()}>
+                            <Square size={15} /> {config.mode === 'aws' ? 'Stop' : 'Finish'}
+                          </button>
+                        )}
+                      {!awaitingFinish && (
+                        <button
+                          className="primary"
+                          disabled={micStatus === 'requesting'}
+                          onClick={() => void toggleMicrophone()}
+                        >
+                          {micStatus === 'recording' ? (
+                            <>
+                              <Pause size={16} /> Pause
+                            </>
+                          ) : (
+                            <>
+                              <Mic size={16} />{' '}
+                              {micStatus === 'requesting'
+                                ? 'Working…'
+                                : micStatus === 'paused'
+                                  ? 'Resume'
+                                  : micStatus === 'idle'
+                                    ? 'Start capture'
+                                    : 'Reconnect'}
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {config.mode === 'aws' &&
+                        liveDemoCaptions.some(({ phase }) => phase === 'save-failed') && (
+                          <button
+                            className="secondary small"
+                            onClick={() => {
+                              setMicError('');
+                              cloudSessionRef.current?.retryFailed();
+                            }}
+                          >
+                            Retry unsaved finals
+                          </button>
+                        )}
+                      {awaitingFinish &&
+                        !cloudSessionRef.current?.hasUnsavedFinals &&
+                        micStatus !== 'requesting' && (
+                          <button className="secondary small" onClick={() => void finishSession()}>
+                            Retry Finish
+                          </button>
+                        )}
+                    </div>
+                  </footer>
+                  {useSystemAudio && micStatus === 'requesting' && (
+                    <p className="recording-hint">
+                      {audioSourceExplanation(config.mode, audioSelection)}
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
           )}
 
           {page === 'history' && config.mode === 'aws' && (
-            <CloudHistory key={account.label} initialSessionId={selectedId} />
+            <CloudHistory
+              key={`${account.label}:${selectedId}:${version}`}
+              initialSessionId={selectedId}
+              onChanged={cloudSessionChanged}
+              onMessage={setToast}
+              onSelect={selectSession}
+            />
           )}
           {page === 'history' && config.mode === 'mock' && (
             <>
@@ -1422,10 +1685,16 @@ export function App() {
               <div className="page-heading">
                 <div>
                   <div className="eyebrow accent">SYSTEM READINESS</div>
-                  <h1>Integration overview</h1>
+                  <h1>Settings</h1>
                   <p>Know exactly which pieces are real, mocked or awaiting team acceptance.</p>
                 </div>
               </div>
+              <ProfileNameSettings
+                key={account.label}
+                name={account.displayName ?? ''}
+                onSave={savePreferredName}
+              />
+              <h2 className="cs-integration-title">Integration overview</h2>
               <div className="settings-grid">
                 <section className="panel setting-card">
                   <div className="setting-icon">
@@ -1459,7 +1728,7 @@ export function App() {
                   <h3>Persistence</h3>
                   <p>
                     The control API can create sessions and acknowledge final text. Cloud history,
-                    completion and deletion require additional handlers.
+                    completion and deletion use the authenticated control API.
                   </p>
                 </section>
               </div>
@@ -1481,7 +1750,7 @@ export function App() {
                   </button>
                   <span role="status">
                     {apiHealth === 'reachable'
-                      ? 'HTTP request succeeded; contract parsing is still pending.'
+                      ? 'Control API reachable; session list validated.'
                       : apiHealth === 'unavailable'
                         ? 'API request failed. Check deployment, CORS, authorizer and contract.'
                         : ''}
@@ -1513,6 +1782,7 @@ export function App() {
           )}
         </main>
       </div>
+
       {toast && (
         <button className="toast" onClick={() => setToast('')} role="status">
           {toast} <span>×</span>

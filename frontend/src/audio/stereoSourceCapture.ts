@@ -1,3 +1,4 @@
+import { requestDisplayMediaWithHint } from './displayPickerHint';
 import { AUDIO_SAMPLE_RATE_HZ, AUDIO_SAMPLES_PER_CHUNK } from '@live-transcription/contracts';
 import type { PcmChunk } from './microphone';
 import type { SourceCaptureStatus } from './sourceCapture';
@@ -34,7 +35,7 @@ export class StereoSourceCapture {
     }
     try {
       // The share picker MUST be opened before the first await from Start click.
-      const display = await navigator.mediaDevices.getDisplayMedia({
+      const display = await requestDisplayMediaWithHint({
         video: true,
         audio: true,
         systemAudio: 'include',

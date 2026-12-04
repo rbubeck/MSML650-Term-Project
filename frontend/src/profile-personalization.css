@@ -1,0 +1,231 @@
+/* One-time personalization and live password feedback. */
+:root {
+  --cs-rule-red: #b42318;
+  --cs-rule-green: #167044;
+  --cs-profile-surface: #fff;
+}
+:root[data-theme='dark'] {
+  --cs-rule-red: #ff9b94;
+  --cs-rule-green: #7dd5a4;
+  --cs-profile-surface: #212326;
+}
+.auth-page {
+  height: 100dvh;
+  overflow-y: auto;
+}
+.auth-form-wrap {
+  min-height: min-content;
+}
+.cs-password-field {
+  position: relative;
+}
+.auth-form .cs-password-field input {
+  padding-right: 47px;
+}
+.cs-password-visibility {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--cs-muted);
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+}
+.cs-password-visibility:hover {
+  background: var(--cs-hover);
+}
+.cs-password-requirements {
+  margin-top: 12px;
+}
+.cs-password-heading {
+  font-weight: 650;
+  font-size: 12px;
+  color: var(--cs-ink);
+  margin: 0 0 8px;
+}
+.cs-password-meter {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.cs-password-meter span {
+  flex: 1;
+  height: 3px;
+  border-radius: 6px;
+  background: var(--cs-line);
+}
+.cs-password-meter span.met {
+  background: var(--cs-rule-green);
+}
+.cs-password-requirements ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 5px;
+}
+.cs-password-requirements li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.cs-password-requirements li svg {
+  flex: none;
+}
+.cs-password-requirements li.missing {
+  color: var(--cs-rule-red);
+}
+.cs-password-requirements li.met {
+  color: var(--cs-rule-green);
+}
+.cs-rule-status {
+  margin-left: auto;
+  font-size: 10px;
+}
+.cs-password-summary {
+  margin: 9px 0 0;
+  font-size: 11px;
+  color: var(--cs-muted);
+}
+.cs-name-dialog {
+  position: fixed;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 30px;
+  border: 1px solid var(--cs-line);
+  border-radius: 18px;
+  background: var(--cs-profile-surface);
+  color: var(--cs-ink);
+  box-shadow: 0 24px 70px #0003;
+  overflow: auto;
+}
+.cs-name-dialog::backdrop {
+  background: #11182780;
+}
+.cs-name-dialog form {
+  display: grid;
+  gap: 12px;
+  text-align: center;
+}
+.cs-profile-mark {
+  display: grid;
+  place-items: center;
+  margin: 0 auto 6px;
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  color: var(--cs-ink);
+  background: var(--cs-hover);
+}
+.cs-name-dialog h2 {
+  margin: 0;
+  font-size: 25px;
+  letter-spacing: -0.045em;
+}
+.cs-name-dialog p,
+.cs-profile-settings > p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+  color: var(--cs-muted);
+}
+.cs-name-label {
+  display: block;
+  text-align: left;
+  color: var(--cs-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cs-name-dialog input,
+.cs-profile-settings input {
+  width: 100%;
+  border: 1px solid var(--cs-line);
+  border-radius: 9px;
+  padding: 12px;
+  background: var(--cs-profile-surface);
+  color: var(--cs-ink);
+}
+.cs-name-dialog .primary {
+  width: 100%;
+  margin-top: 3px;
+}
+.cs-skip-name {
+  background: transparent;
+  border: 0;
+  color: var(--cs-muted);
+  padding: 9px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+.cs-skip-name:hover {
+  background: var(--cs-hover);
+  color: var(--cs-ink);
+}
+.cs-name-dialog small,
+.cs-profile-settings small {
+  font-size: 11px;
+  color: var(--cs-muted);
+}
+.cs-profile-settings {
+  flex: none;
+  padding: 21px;
+  max-width: 640px;
+  width: 100%;
+  margin: 8px 0 20px;
+  overflow: visible;
+}
+.cs-profile-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.cs-profile-title h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.cs-profile-settings form {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+}
+.cs-profile-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.cs-profile-error,
+.cs-name-dialog p.cs-profile-error {
+  color: var(--cs-rule-red);
+  font-size: 12px;
+  margin: 0;
+}
+.cs-profile-success {
+  color: var(--cs-rule-green);
+  font-size: 12px;
+  margin: 0;
+}
+.page-settings {
+  overflow-y: auto;
+}
+.cs-integration-title {
+  font-size: 19px;
+  margin: 8px 0 0;
+}
+@media (max-height: 760px) {
+  .auth-form-wrap {
+    align-items: start;
+    padding-top: 55px;
+    padding-bottom: 32px;
+  }
+}

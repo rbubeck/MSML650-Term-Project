@@ -1,3 +1,4 @@
+import { requestDisplayMediaWithHint } from './displayPickerHint';
 import {
   AUDIO_CHANNELS,
   AUDIO_CHUNK_DURATION_MS,
@@ -93,7 +94,7 @@ export class SourceCapture {
           windowAudio: 'system',
           selfBrowserSurface: 'exclude',
         };
-        const display = await navigator.mediaDevices.getDisplayMedia(options);
+        const display = await requestDisplayMediaWithHint(options);
         if (this.closed) {
           display.getTracks().forEach((track) => track.stop());
           throw new Error('Audio sharing was canceled.');

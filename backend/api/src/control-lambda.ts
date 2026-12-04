@@ -6,6 +6,7 @@ import {
   completeSessionRequestSchema,
   completeSessionResponseSchema,
   createSessionRequestSchema,
+  renameSessionRequestSchema,
   getSessionQuerySchema,
   listSessionsQuerySchema,
   sessionDetailSchema,
@@ -69,6 +70,12 @@ export interface ControlRepository extends SessionRepository {
   ): Promise<{ status: 'OK'; value: string } | { status: 'NOT_FOUND' }>;
   markTranscriptExported(ownerId: string, sessionId: string): Promise<void>;
   canExportTranscript(ownerId: string, sessionId: string): Promise<boolean>;
+  renameSession(
+    ownerId: string,
+    sessionId: string,
+    title: string,
+    now: Date,
+  ): Promise<{ status: 'OK'; value: Session } | Failure>;
   markSessionDeleting(ownerId: string, sessionId: string): Promise<boolean>;
   deleteSessionRecords(ownerId: string, sessionId: string): Promise<boolean>;
 }
@@ -78,6 +85,7 @@ const SIGN = 'POST /v1/sessions/{sessionId}/stream-url';
 const SAVE = 'POST /v1/sessions/{sessionId}/segments';
 const COMPLETE = 'POST /v1/sessions/{sessionId}/complete';
 const DELETE = 'DELETE /v1/sessions/{sessionId}';
+const RENAME = 'PATCH /v1/sessions/{sessionId}';
 const LIST = 'GET /v1/sessions';
 const GET = 'GET /v1/sessions/{sessionId}';
 const MAX_BODY_BYTES = 384 * 1024;
@@ -118,6 +126,7 @@ export function createControlLambda(
       event.routeKey !== SAVE &&
       event.routeKey !== COMPLETE &&
       event.routeKey !== DELETE &&
+      event.routeKey !== RENAME &&
       event.routeKey !== LIST &&
       event.routeKey !== GET
     ) {
@@ -141,6 +150,20 @@ export function createControlLambda(
         const result = await repository.getSession(identity.ownerId, session.data, query.data);
         return result.status === 'OK'
           ? jsonResponse(200, sessionDetailSchema.parse(result.value))
+          : errorResponse(result.status);
+      }
+      if (event.routeKey === RENAME) {
+        const session = sessionIdSchema.safeParse(event.pathParameters?.['sessionId']);
+        const request = renameSessionRequestSchema.safeParse(parseBody(event));
+        if (!session.success || !request.success) return errorResponse('INVALID_INPUT');
+        const result = await repository.renameSession(
+          identity.ownerId,
+          session.data,
+          request.data.title,
+          clock.now(),
+        );
+        return result.status === 'OK'
+          ? jsonResponse(200, sessionSchema.parse(result.value))
           : errorResponse(result.status);
       }
       if (event.routeKey === DELETE) {

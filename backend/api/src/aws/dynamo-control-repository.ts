@@ -366,6 +366,32 @@ export class DynamoControlRepository implements ControlRepository {
     return (await this.owned(ownerId, id))?.state === 'COMPLETED';
   }
 
+  async renameSession(ownerId: string, id: string, title: string, now: Date) {
+    try {
+      const { Attributes } = await this.client.send(
+        new UpdateCommand({
+          TableName: this.tables.sessions,
+          Key: sessionKey(ownerId, id),
+          ConditionExpression: '#kind = :session AND #state <> :deleting AND #title <> :title',
+          UpdateExpression: 'SET #title = :title, updatedAt = :now',
+          ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state', '#title': 'title' },
+          ExpressionAttributeValues: {
+            ':session': 'SESSION',
+            ':deleting': 'DELETING',
+            ':title': title,
+            ':now': now.toISOString(),
+          },
+          ReturnValues: 'ALL_NEW',
+        }),
+      );
+      return ok(publicSession(Attributes ?? {}));
+    } catch (error) {
+      if (errorName(error) !== 'ConditionalCheckFailedException') throw error;
+      const existing = await this.owned(ownerId, id);
+      return !existing ? missing : existing.title === title ? ok(existing) : conflict;
+    }
+  }
+
   async markSessionDeleting(ownerId: string, id: string): Promise<boolean> {
     const key = sessionKey(ownerId, id);
     try {

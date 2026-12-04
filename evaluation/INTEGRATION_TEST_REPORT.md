@@ -2243,3 +2243,226 @@ The existing frontend bundle-size warning remains nonblocking. A one-line fronte
 The integration tests use simulated AWS services and do not independently establish deployed DynamoDB or S3 persistence, real Cognito authentication, or production reliability. The standard suite excludes the temporary expanded regression diagnostics described in Section 16. Five previously reported defects remain unverified as resolved. Deployed end-to-end validation, integrated performance measurements, and sustained-session reliability testing remain outstanding.
 
 The planned local integration testing scope is complete.
+
+## 19. Deployed AWS End-to-End Evaluation — December 3, 2026
+
+### 19.1 Test Environment
+
+- Application: CloudScribe hosted AWS deployment.
+- Frontend: AWS Amplify.
+- Authentication: Amazon Cognito.
+- Browser: Microsoft Edge on Windows.
+- Audio inputs: AirPods microphone and browser-tab system audio.
+- Test date: December 3, 2026.
+- Testing performed with team authorization.
+- Exact deployed frontend and backend revisions were not independently verified.
+
+The laptop's built-in microphone did not provide usable audio during
+Windows microphone testing. An external Bluetooth microphone was used
+successfully instead. This hardware issue was not classified as an
+application defect.
+
+### 19.2 Functional Acceptance Testing
+
+| Test | Result | Observation |
+| --- | --- | --- |
+| Application accessibility | PASS | Hosted application loaded successfully. |
+| Authentication | PASS | Cognito sign-in and sign-out succeeded. |
+| Microphone transcription | PASS | Spoken audio produced live transcription. |
+| System audio transcription | PASS | Browser-tab audio produced live transcription. |
+| Dual-source transcription | PASS WITH DEFECT | Both sources were transcribed, but source attribution was missing (BUG-007). |
+| Pause and resume | PASS | Speech during the paused interval was excluded, and transcription resumed in the same session. |
+| Session completion | PASS | Recording stopped and a transcript-saved notification appeared. |
+| Transcript history | PASS | Completed recordings were accessible through the transcript library. |
+| Persistence across authentication | PASS | Saved recordings remained accessible after sign-out, refresh, and sign-in. |
+| UI-level ownership isolation | PASS | A separate authenticated account could not see the original account's recordings. |
+| Direct cross-account API access | INCONCLUSIVE | Manual request replay was blocked by browser CORS enforcement. Backend rejection was not independently verified. |
+| Session deletion | BLOCKED | No deletion control was available in the transcript library (BUG-008). |
+| Long-duration transcription | PASS WITH LIMITATIONS | Approximately 62-minute session completed with a planned network interruption. |
+| Connection recovery | PASS WITH LIMITATIONS | Manual reconnection restored transcription without losing previously saved text. |
+
+Three early recording attempts produced empty saved sessions before
+microphone troubleshooting was completed. Their exact cause was not
+established.
+
+### 19.3 Integrated Transcription Performance
+
+A controlled microphone passage containing 50 reference words was used
+for a preliminary integrated accuracy evaluation.
+
+| Metric | Result |
+| --- | ---: |
+| Reference words | 50 |
+| Substitutions | 1 |
+| Deletions | 0 |
+| Insertions | 0 |
+| Word error rate | 2.00% |
+| Word accuracy | 98.00% |
+
+The comparison ignored capitalization and punctuation and assumed the
+reference passage was read verbatim. The observed substitution was
+"and" to "it".
+
+Three additional short microphone trials were used to estimate
+transcription responsiveness.
+
+| Metric | Observed result |
+| --- | --- |
+| Time to first visible transcription | Under 1 second in all three trials |
+| Time from speech ending to apparent finalization | Under 1 second in all three trials |
+| Session history API response time | 338 ms |
+| Transcript detail API response time | 243 ms |
+
+Transcription latency was estimated manually rather than measured
+through instrumentation. API response times were individual browser
+network observations and do not represent speech recognition latency.
+
+The integrated accuracy result represents a single controlled passage,
+not a statistically representative benchmark.
+
+Previously completed standalone Amazon Transcribe evaluations remain
+separate from the integrated application measurements:
+
+| Evaluation | WER |
+| --- | ---: |
+| LibriSpeech test-clean, five samples | 2.55% |
+| AMI ES2004a, filtered segment-based evaluation | 13.67% |
+| Integrated CloudScribe microphone passage | 2.00% |
+
+These results use different audio inputs and evaluation conditions and
+should not be interpreted as a direct comparative benchmark. The AMI
+result represents filtered segment-level evaluation, not full-meeting WER.
+
+### 19.4 Long-Duration Reliability and Connection Recovery
+
+A system-audio transcription session was conducted using browser-tab
+audio over approximately 62 minutes.
+
+- Recording started at approximately 8:34 PM.
+- Recording completed at approximately 9:36 PM.
+- A deliberate Wi-Fi interruption was introduced near the midpoint.
+- Wi-Fi was restored after the brief interruption.
+- The application detected the connection loss.
+- The user manually reconnected and reauthorized system audio sharing.
+- New transcription appeared after reconnection.
+- Previously saved transcription remained intact.
+- The same logical recording session was maintained.
+- The completed transcript was saved and retrieved from the library.
+- A resume marker was visible in the saved transcript.
+
+| Reliability criterion | Result |
+| --- | --- |
+| Long-duration session completion | PASS |
+| Connection loss detection | PASS |
+| Manual connection recovery | PASS |
+| Post-reconnection transcription | PASS |
+| Previously saved text retention | PASS |
+| Logical session continuity | PASS |
+| Final transcript persistence and retrieval | PASS |
+| Automatic reconnection | Not observed |
+| Recovery of audio played during the outage | Not recovered |
+
+Overall result: PASS WITH LIMITATIONS.
+
+Audio played during the network interruption was not transcribed.
+Transcription resumed only after manual reconnection. Therefore, the
+test demonstrates recoverable long-duration operation but does not
+establish uninterrupted or lossless transcription.
+
+Automatic reconnection and temporary audio buffering are potential
+future improvements.
+
+This was a single-user reliability test. Concurrent-user scalability,
+repeated long-duration reliability, and exact recovery latency were
+not measured.
+
+### 19.5 Newly Identified Defects
+
+#### BUG-007 — Missing Audio Source Attribution
+
+- Severity: Medium.
+- Status: Open.
+- Environment: Deployed AWS application.
+- Expected behavior: Microphone and system audio transcription should
+  be distinguishable by their respective source labels.
+- Actual behavior: Both audio sources were successfully transcribed,
+  but the transcript displayed a generic Speaker label.
+- Impact: Users cannot reliably distinguish their own speech from
+  captured system audio using the displayed transcript.
+- Root cause: Not established.
+- Recommendation: Verify channel attribution through transcription
+  processing, persistence, and frontend rendering.
+
+The observation does not establish that the underlying audio channels
+were mixed or that channel identification was lost at a specific
+processing stage.
+
+#### BUG-008 — Missing Session Deletion Control
+
+- Severity: Medium.
+- Status: Open.
+- Environment: Deployed AWS application.
+- Expected behavior: Authenticated users should be able to delete
+  their own saved recording sessions through the transcript library.
+- Actual behavior: No visible or hidden deletion control was available.
+- Impact: Users cannot delete saved recordings through the deployed UI.
+- Recommendation: Expose the existing deletion functionality through
+  an authenticated, owner-authorized frontend control.
+
+Local integration testing verified simulated owner deletion and
+unauthorized deletion rejection. Deployed deletion behavior remains
+unverified.
+
+### 19.6 Final Evaluation Summary
+
+The planned evaluation activities were completed across automated
+regression testing, cross-package integration testing, deployed
+application acceptance testing, preliminary transcription performance
+measurement, monitoring configuration, and long-duration reliability
+testing.
+
+Key results:
+
+- 237 of 237 standard automated tests passed across 31 test files.
+- 15 of 15 cross-package integration tests passed.
+- Standalone LibriSpeech WER: 2.55%.
+- Standalone filtered AMI segment-level WER: 13.67%.
+- Preliminary integrated microphone WER: 2.00%.
+- Manually observed transcription responsiveness: under one second
+  across three short trials.
+- Approximately 62-minute deployed session completed successfully
+  with manual recovery from a deliberate network interruption.
+- CloudWatch monitoring configured with three metric widgets,
+  18 metric series, and five alarms.
+
+BUG-005 was no longer reproduced during the latest targeted local
+regression testing. BUG-001 through BUG-004 and BUG-006 remained
+unresolved at the latest local verification. BUG-007 and BUG-008
+were newly identified during deployed testing.
+
+The standard automated suite excludes the expanded defect diagnostics
+documented in Section 16. Passing standard tests therefore do not
+establish that all previously identified defects have been resolved.
+
+### 19.7 Remaining Limitations and Recommendations
+
+- Resolve the outstanding audio lifecycle, save-status, source
+  attribution, and session deletion defects.
+- Improve connection recovery through automatic reconnection and
+  temporary audio buffering.
+- Verify direct cross-account API authorization and deployed deletion
+  functionality.
+- Conduct instrumented latency measurements and broader integrated
+  accuracy evaluations.
+- Evaluate concurrent-user scalability and repeated long-duration
+  operation.
+- Independently verify CloudWatch alarm notification delivery.
+
+These recommendations represent remaining limitations and potential
+future work rather than additional completed evaluation activities.
+
+The deployed application demonstrated successful core transcription,
+authentication, transcript persistence, history retrieval, and
+manual connection recovery. However, the outstanding defects and
+evaluation limitations prevent an unconditional production-readiness
+claim.

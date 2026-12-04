@@ -41,6 +41,30 @@ function blockPhase(finals: readonly CaptionView[]): TranscriptBlock['phase'] {
 }
 
 /**
+ * Worst-of status across every block, so an earlier failed or pending block
+ * is never hidden by a later acknowledged one. Mirrors blockPhase's precedence:
+ * save-failed, then saving, then save-acknowledged only if every block is, else
+ * final-observed.
+ */
+export function documentPhase(blocks: readonly TranscriptBlock[]): TranscriptBlock['phase'] {
+  if (blocks.length === 0) return 'partial';
+
+  if (blocks.some((block) => block.phase === 'save-failed')) {
+    return 'save-failed';
+  }
+
+  if (blocks.some((block) => block.phase === 'saving')) {
+    return 'saving';
+  }
+
+  if (blocks.every((block) => block.phase === 'save-acknowledged')) {
+    return 'save-acknowledged';
+  }
+
+  return 'final-observed';
+}
+
+/**
  * Produces transcript blocks grouped by audio source and capture period.
  *
  * Microphone speech is displayed under "You".

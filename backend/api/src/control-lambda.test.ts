@@ -480,6 +480,19 @@ describe('durable shared Lambda', () => {
     expect(JSON.parse(reusedKey.body).error.code).toBe('STATE_CONFLICT');
   });
 
+  it('deletes a STREAMING session and cuts off further signing and uploads', async () => {
+    const f = fixture();
+    await f.create();
+    expect((await f.call(signRoute)).statusCode).toBe(200);
+
+    const deleted = await f.call(deleteRoute, undefined, null);
+    expect(deleted.statusCode).toBe(204);
+
+    expect((await f.call(signRoute)).statusCode).toBe(404);
+    expect((await f.upload()).statusCode).toBe(404);
+    expect((await f.history('GET /v1/sessions', 'owner')).body).toContain('"items":[]');
+  });
+
   it('does not touch storage or signing on unknown routes, ID tokens, and invalid requests', async () => {
     const f = fixture();
     expect((await f.call('POST /segments')).statusCode).toBe(404);

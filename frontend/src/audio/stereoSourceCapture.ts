@@ -136,6 +136,7 @@ export class StereoSourceCapture {
       if (this.closed) throw new Error('Stereo capture was canceled.');
       this.running = true;
     } catch (error) {
+      await this.releaseAudioResources();
       await this.stop();
       throw error;
     }
@@ -154,6 +155,16 @@ export class StereoSourceCapture {
       ]);
     }
     this.flushResolve = undefined;
+    await this.releaseAudioResources();
+  }
+
+  /**
+   * Tears down whatever audio-processing resources were allocated, regardless of
+   * `running`. Unlike pauseProcessing, this must also run when startProcessing
+   * fails before `running` is ever set, so a partially initialized AudioContext
+   * is not leaked.
+   */
+  private async releaseAudioResources(): Promise<void> {
     for (const node of this.nodes) node.disconnect();
     this.nodes.length = 0;
     this.processor?.disconnect();

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { FileText, Trash2 } from 'lucide-react';
+import { FileText } from 'lucide-react';
+import { SessionActions, type SessionChange } from './SessionActions';
 import type { SessionDetail, SessionPage } from '@live-transcription/contracts';
 import { cognitoAuth } from '../auth/cognito';
 import { config } from '../config';
@@ -25,17 +26,7 @@ function sessionLabel({ title, createdAt }: { title: string; createdAt: string }
     : { title, date: sessionDateTime.format(created) };
 }
 
-function CloudTranscript({
-  sessionId,
-  deleting,
-  deleteError,
-  onDelete,
-}: {
-  sessionId: string;
-  deleting: boolean;
-  deleteError: boolean;
-  onDelete: () => void;
-}) {
+function CloudTranscript({ sessionId }: { sessionId: string }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -80,7 +71,7 @@ function CloudTranscript({
   const captions =
     detail?.segments.items.map((segment) => ({
       id: `${segment.streamEpoch}:${segment.resultId}`,
-      speaker: 'Speaker',
+      speaker: 'Source not saved',
       timestampMs: segment.startMs,
       text: segment.text,
       phase: 'save-acknowledged' as const,
@@ -93,21 +84,10 @@ function CloudTranscript({
       {detail && label && (
         <>
           <header className="cloud-history-heading">
-            <div>
-              <h2>{label.title}</h2>
-              <p>
-                <time dateTime={detail.createdAt}>{label.date}</time> · {detail.languageCode}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="secondary small danger-outline cloud-history-delete"
-              disabled={deleting}
-              onClick={onDelete}
-            >
-              <Trash2 size={15} aria-hidden="true" />
-              {deleting ? 'Deleting…' : 'Delete transcript'}
-            </button>
+            <h2>{label.title}</h2>
+            <p>
+              <time dateTime={detail.createdAt}>{label.date}</time> · {detail.languageCode}
+            </p>
           </header>
           {captions.length > 0 ? (
             <div className="cloud-history-reader">
@@ -126,11 +106,6 @@ function CloudTranscript({
       {error && (
         <p className="padded-muted" role="alert">
           Could not load the transcript. {error}
-        </p>
-      )}
-      {deleteError && (
-        <p className="padded-muted" role="alert">
-          Could not confirm deletion. Try deleting again or refresh History to check.
         </p>
       )}
       {!loading && (error || detail?.segments.nextCursor) && (
@@ -152,22 +127,24 @@ function CloudTranscript({
 
 export function CloudHistory({
   initialSessionId,
-  onSessionDeleted,
+  onChanged,
+  onMessage,
+  onSelect,
 }: {
   initialSessionId: string;
-  onSessionDeleted: (sessionId: string) => void;
+  onChanged: (change: SessionChange) => void;
+  onMessage: (message: string) => void;
+  onSelect: (id: string) => void;
 }) {
-  const [selectedSessionId, setSessionId] = useState(initialSessionId);
   const [page, setPage] = useState<SessionPage | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState(false);
 
   useEffect(() => {
     let current = true;
+    if (initialSessionId) return;
     void api.listSessions(cursor).then(
       (next) => {
         if (!current) return;
@@ -185,105 +162,84 @@ export function CloudHistory({
     return () => {
       current = false;
     };
-  }, [cursor, attempt]);
+  }, [cursor, attempt, initialSessionId]);
 
-  const sessionId = selectedSessionId || page?.items[0]?.sessionId;
-
-  async function deleteTranscript(id: string) {
-    if (deleting || !window.confirm('Permanently delete this transcript and its saved export?'))
-      return;
-
-    setDeleting(true);
-    setDeleteError(false);
-    try {
-      await api.deleteSession(id);
-      setPage((previous) =>
-        previous ? { items: previous.items.filter((session) => session.sessionId !== id) } : null,
-      );
-      setSessionId('');
-      setCursor(undefined);
-      setLoading(true);
-      setError(false);
-      setAttempt((previous) => previous + 1);
-      onSessionDeleted(id);
-    } catch {
-      setDeleteError(true);
-    } finally {
-      setDeleting(false);
-    }
-  }
+  const visibleSessions = page?.items ?? [];
+  const sessionId = initialSessionId || visibleSessions[0]?.sessionId;
 
   return (
     <>
-      <div className="page-heading">
-        <h1>Transcript history</h1>
-      </div>
-      <div className="history-layout cloud-history">
-        <section className="panel history-list" aria-label="Saved sessions">
-          <div className="history-items">
-            {page?.items.map((session) => {
-              const label = sessionLabel(session);
-              return (
+      {!initialSessionId && (
+        <div className="page-heading">
+          <h1>Transcript history</h1>
+        </div>
+      )}
+      <div
+        className={`history-layout cloud-history ${initialSessionId ? 'cloud-history-single' : ''}`}
+      >
+        {!initialSessionId && (
+          <section className="panel history-list" aria-label="Saved sessions">
+            <div className="history-items">
+              {visibleSessions.map((session) => {
+                const label = sessionLabel(session);
+                return (
+                  <SessionActions
+                    key={session.sessionId}
+                    session={session}
+                    onChanged={onChanged}
+                    onMessage={onMessage}
+                  >
+                    <button
+                      type="button"
+                      className={`history-item ${sessionId === session.sessionId ? 'active' : ''}`}
+                      aria-pressed={sessionId === session.sessionId}
+                      onClick={() => onSelect(session.sessionId)}
+                    >
+                      <span className="history-icon">
+                        <FileText size={19} />
+                      </span>
+                      <span className="history-label">
+                        <strong>{label.title}</strong>
+                        <small>
+                          <time dateTime={session.createdAt}>{label.date}</time>
+                        </small>
+                      </span>
+                    </button>
+                  </SessionActions>
+                );
+              })}
+              {loading && (
+                <p className="padded-muted" role="status">
+                  Loading sessions…
+                </p>
+              )}
+              {error && (
+                <p className="padded-muted" role="alert">
+                  Could not load sessions.
+                </p>
+              )}
+              {!loading && !error && visibleSessions.length === 0 && (
+                <p className="padded-muted">No saved sessions yet.</p>
+              )}
+              {!loading && (error || page?.nextCursor) && (
                 <button
-                  type="button"
-                  className={`history-item ${sessionId === session.sessionId ? 'active' : ''}`}
-                  key={session.sessionId}
-                  aria-pressed={sessionId === session.sessionId}
-                  disabled={deleting}
+                  className="secondary small"
                   onClick={() => {
-                    setDeleteError(false);
-                    setSessionId(session.sessionId);
+                    setLoading(true);
+                    setError(false);
+                    if (error) setAttempt((previous) => previous + 1);
+                    else setCursor(page?.nextCursor);
                   }}
                 >
-                  <span className="history-icon">
-                    <FileText size={19} />
-                  </span>
-                  <span className="history-label">
-                    <strong>{label.title}</strong>
-                    <small>
-                      <time dateTime={session.createdAt}>{label.date}</time>
-                    </small>
-                  </span>
+                  {error ? 'Retry' : 'Load more sessions'}
                 </button>
-              );
-            })}
-            {loading && (
-              <p className="padded-muted" role="status">
-                Loading sessions…
-              </p>
-            )}
-            {error && (
-              <p className="padded-muted" role="alert">
-                Could not load sessions.
-              </p>
-            )}
-            {!loading && !error && page?.items.length === 0 && (
-              <p className="padded-muted">No saved sessions yet.</p>
-            )}
-            {!loading && (error || page?.nextCursor) && (
-              <button
-                className="secondary small"
-                onClick={() => {
-                  setLoading(true);
-                  setError(false);
-                  if (error) setAttempt((previous) => previous + 1);
-                  else setCursor(page?.nextCursor);
-                }}
-              >
-                {error ? 'Retry' : 'Load more sessions'}
-              </button>
-            )}
-          </div>
-        </section>
+              )}
+            </div>
+          </section>
+        )}
         <section className="panel history-detail" aria-label="Saved transcript">
           {sessionId ? (
-            <CloudTranscript
-              key={sessionId}
-              sessionId={sessionId}
-              deleting={deleting}
-              deleteError={deleteError}
-              onDelete={() => void deleteTranscript(sessionId)}
-            />
+            <CloudTranscript key={sessionId} sessionId={sessionId} />
           ) : (
             <p className="padded-muted">
               {loading ? 'Loading transcript history…' : 'Your transcripts will appear here.'}

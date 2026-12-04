@@ -150,6 +150,19 @@ function fixture() {
             name: 'ConditionalCheckFailedException',
           });
 
+        if (typeof ExpressionAttributeValues?.[':title'] === 'string') {
+          if (
+            !item ||
+            item['kind'] !== 'SESSION' ||
+            item['state'] === 'DELETING' ||
+            item['title'] === ExpressionAttributeValues[':title']
+          )
+            throw conditionalFailure();
+          item['title'] = ExpressionAttributeValues[':title'];
+          item['updatedAt'] = ExpressionAttributeValues[':now'];
+          return { Attributes: { ...item } };
+        }
+
         if (ExpressionAttributeValues?.[':deleting'] === 'DELETING') {
           if (!item || item['kind'] !== 'SESSION' || item['state'] === 'DELETING') {
             throw conditionalFailure();
@@ -319,6 +332,27 @@ function fixture() {
 }
 
 describe('durable shared Lambda', () => {
+  it('renames an owned session and rejects foreign, invalid and deleted sessions', async () => {
+    const f = fixture();
+    await f.create();
+    const route = 'PATCH /v1/sessions/{sessionId}';
+    const { ownerApi, otherApi } = f.connectFrontend();
+    await expect(otherApi.renameSession(id, { title: 'Foreign' })).rejects.toThrow('404');
+    expect((await f.call(route, { title: ' ' }, null)).statusCode).toBe(400);
+    expect((await f.call(route, { title: 'x', userId: 'owner' }, null)).statusCode).toBe(400);
+    expect((await f.call(route, { title: 'x' }, null, 'owner', 'id')).statusCode).toBe(401);
+    await expect(
+      ownerApi.renameSession(id, { title: '  Project meeting  ' }),
+    ).resolves.toMatchObject({ title: 'Project meeting', sessionId: id });
+    expect((await ownerApi.listSessions()).items[0]?.title).toBe('Project meeting');
+    expect((await ownerApi.getSession(id)).title).toBe('Project meeting');
+    await expect(ownerApi.renameSession(id, { title: 'Project meeting' })).resolves.toMatchObject({
+      title: 'Project meeting',
+    });
+    expect((await f.call(deleteRoute, undefined, null)).statusCode).toBe(204);
+    await expect(ownerApi.renameSession(id, { title: 'Cannot restore' })).rejects.toThrow('404');
+  });
+
   it('pages saved history in transcript order and limits it to the owner', async () => {
     const f = fixture();
     await f.create();

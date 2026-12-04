@@ -462,8 +462,7 @@ describe('durable shared Lambda', () => {
 
   it('denies a second delete, a retried delete, and a reused create key after deletion', async () => {
     const f = fixture();
-    const created = await f.create();
-    const { sessionId } = JSON.parse(created.body);
+    await f.create();
 
     const first = await f.call(deleteRoute, undefined, null);
     expect(first.statusCode).toBe(204);

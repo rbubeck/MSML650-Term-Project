@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileText } from 'lucide-react';
-import { SessionActions, type SessionChange } from './SessionActions';
-import type { SessionDetail, SessionPage } from '@live-transcription/contracts';
+import type { SessionDetail } from '@live-transcription/contracts';
 import { cognitoAuth } from '../auth/cognito';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
@@ -127,126 +125,26 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
 
 export function CloudHistory({
   initialSessionId,
-  onChanged,
-  onMessage,
-  onSelect,
+  onOpenLibrary,
 }: {
   initialSessionId: string;
-  onChanged: (change: SessionChange) => void;
-  onMessage: (message: string) => void;
-  onSelect: (id: string) => void;
+  displayName?: string | undefined;
+  onOpenLibrary: () => void;
 }) {
-  const [page, setPage] = useState<SessionPage | null>(null);
-  const [cursor, setCursor] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    let current = true;
-    if (initialSessionId) return;
-    void api.listSessions(cursor).then(
-      (next) => {
-        if (!current) return;
-        setPage((previous) =>
-          cursor && previous ? { ...next, items: [...previous.items, ...next.items] } : next,
-        );
-        setLoading(false);
-      },
-      () => {
-        if (!current) return;
-        setError(true);
-        setLoading(false);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [cursor, attempt, initialSessionId]);
-
-  const visibleSessions = page?.items ?? [];
-  const sessionId = initialSessionId || visibleSessions[0]?.sessionId;
-
   return (
-    <>
-      {!initialSessionId && (
-        <div className="page-heading">
-          <h1>Transcript history</h1>
-        </div>
-      )}
-      <div
-        className={`history-layout cloud-history ${initialSessionId ? 'cloud-history-single' : ''}`}
-      >
-        {!initialSessionId && (
-          <section className="panel history-list" aria-label="Saved sessions">
-            <div className="history-items">
-              {visibleSessions.map((session) => {
-                const label = sessionLabel(session);
-                return (
-                  <SessionActions
-                    key={session.sessionId}
-                    session={session}
-                    onChanged={onChanged}
-                    onMessage={onMessage}
-                  >
-                    <button
-                      type="button"
-                      className={`history-item ${sessionId === session.sessionId ? 'active' : ''}`}
-                      aria-pressed={sessionId === session.sessionId}
-                      onClick={() => onSelect(session.sessionId)}
-                    >
-                      <span className="history-icon">
-                        <FileText size={19} />
-                      </span>
-                      <span className="history-label">
-                        <strong>{label.title}</strong>
-                        <small>
-                          <time dateTime={session.createdAt}>{label.date}</time>
-                        </small>
-                      </span>
-                    </button>
-                  </SessionActions>
-                );
-              })}
-              {loading && (
-                <p className="padded-muted" role="status">
-                  Loading sessions…
-                </p>
-              )}
-              {error && (
-                <p className="padded-muted" role="alert">
-                  Could not load sessions.
-                </p>
-              )}
-              {!loading && !error && visibleSessions.length === 0 && (
-                <p className="padded-muted">No saved sessions yet.</p>
-              )}
-              {!loading && (error || page?.nextCursor) && (
-                <button
-                  className="secondary small"
-                  onClick={() => {
-                    setLoading(true);
-                    setError(false);
-                    if (error) setAttempt((previous) => previous + 1);
-                    else setCursor(page?.nextCursor);
-                  }}
-                >
-                  {error ? 'Retry' : 'Load more sessions'}
-                </button>
-              )}
-            </div>
-          </section>
+    <div className="history-layout cloud-history library-reader-only">
+      <section className="panel history-detail" aria-label="Saved transcript">
+        {initialSessionId ? (
+          <CloudTranscript key={initialSessionId} sessionId={initialSessionId} />
+        ) : (
+          <div className="library-empty">
+            <p>Select a recording from Transcript library.</p>
+            <button type="button" className="secondary small" onClick={onOpenLibrary}>
+              Open recordings
+            </button>
+          </div>
         )}
-        <section className="panel history-detail" aria-label="Saved transcript">
-          {sessionId ? (
-            <CloudTranscript key={sessionId} sessionId={sessionId} />
-          ) : (
-            <p className="padded-muted">
-              {loading ? 'Loading transcript history…' : 'Your transcripts will appear here.'}
-            </p>
-          )}
-        </section>
-      </div>
-    </>
+      </section>
+    </div>
   );
 }

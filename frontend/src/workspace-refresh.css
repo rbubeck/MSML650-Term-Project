@@ -888,3 +888,156 @@ a,
     animation: none;
   }
 }
+
+/* CloudScribe library dropdown: one navigation list, one transcript reader. */
+.library-nav {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.library-nav > .nav-link {
+  flex: none;
+}
+.library-nav-toggle .library-chevron {
+  margin-left: auto;
+  flex: none;
+  transition: transform 160ms ease;
+}
+.library-chevron.is-open {
+  transform: rotate(180deg);
+}
+.sidebar-collapsed .library-chevron {
+  display: none;
+}
+.library-dropdown {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
+  gap: 6px;
+  padding: 3px 0 6px 10px;
+  margin-left: 17px;
+  border-left: 1px solid var(--cs-line);
+}
+.library-dropdown-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--cs-muted);
+  padding: 6px;
+}
+.library-dropdown-search input {
+  width: 100%;
+  min-width: 0;
+  color: var(--cs-ink);
+  font: inherit;
+  font-size: 12px;
+  border: 0;
+  background: transparent;
+  outline-offset: 2px;
+}
+.library-dropdown-list {
+  max-height: min(42vh, 360px);
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.library-dropdown-list .sidebar-session {
+  width: 100%;
+}
+.library-dropdown-list .session-action-row > .sidebar-session {
+  width: auto;
+}
+.library-dropdown-list .sidebar-session span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-reader-only {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+.library-reader-only .history-detail {
+  min-width: 0;
+}
+.library-empty {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--cs-muted);
+}
+.library-empty .secondary {
+  justify-self: center;
+}
+@media (max-width: 760px) {
+  .library-reader-only {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+/* Completed recording confirmation (cloudscribe-saved-recording-v1). */
+.saved-recording-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--cs-ink);
+}
+.saved-recording-status strong,
+.saved-recording-status small {
+  display: block;
+}
+.saved-recording-status strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+.saved-recording-status small {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--cs-muted);
+}
+.saved-recording-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 10px;
+  background: #dcfce7;
+  color: #167144;
+}
+:root[data-theme='dark'] .saved-recording-icon {
+  background: #244638;
+  color: #9be7bb;
+}
+.status-dot.saved {
+  background: #2caf6e;
+  box-shadow: none;
+}
+.saved-recording-flight {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0;
+  font-size: 30px;
+  line-height: 1;
+  will-change: transform, opacity;
+}
+@media (max-width: 760px) {
+  .saved-recording-dock .live-session-actions {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .saved-recording-flight {
+    display: none;
+  }
+}

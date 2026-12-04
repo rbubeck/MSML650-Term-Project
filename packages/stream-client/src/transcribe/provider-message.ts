@@ -1,6 +1,8 @@
 import { ProviderMessageError } from '../errors.js';
 import { getStringHeader, type EventStreamMessage } from '../eventstream/codec.js';
 
+import { parseSpeakerTurns, type ProviderSpeakerTurn } from './speaker-turns.js';
+
 const jsonDecoder = new TextDecoder('utf-8', { fatal: true });
 
 export interface ProviderTranscriptResult {
@@ -9,6 +11,8 @@ export interface ProviderTranscriptResult {
   readonly isPartial: boolean;
   readonly startMs: number;
   readonly endMs: number;
+  readonly speakerLabelsReceived?: true;
+  readonly speakerTurns?: ProviderSpeakerTurn[];
   readonly channelId?: 'ch_0' | 'ch_1';
 }
 
@@ -79,12 +83,22 @@ function parseResult(value: unknown): ProviderTranscriptResult | undefined {
   }
   const text = firstAlternative['Transcript'];
   if (text.length === 0) return undefined;
+  const items = firstAlternative['Items'];
+  const speakerTurns = parseSpeakerTurns(text, items, startMs, endMs);
+  const speakerLabelsReceived =
+    Array.isArray(items) &&
+    items.some(
+      (item: unknown) =>
+        isRecord(item) && typeof item['Speaker'] === 'string' && item['Speaker'].length > 0,
+    );
   return {
     resultId,
     text,
     isPartial,
     startMs,
     endMs,
+    ...(speakerLabelsReceived ? { speakerLabelsReceived: true as const } : {}),
+    ...(speakerTurns ? { speakerTurns } : {}),
     ...(channelId === 'ch_0' || channelId === 'ch_1' ? { channelId } : {}),
   };
 }

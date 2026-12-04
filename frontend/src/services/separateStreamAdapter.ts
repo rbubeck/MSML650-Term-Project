@@ -34,10 +34,13 @@ export type SourceCaptureFactory = (
 
 export interface SeparateStreamOptions {
   readonly selection: AudioSourceSelection;
-  /** Currently the team smoke API has one owner/session ID. The caller must opt in to concurrency. */
-  readonly requestCapability: (sessionId: string) => Promise<StreamStartOptions>;
+  readonly requestCapability: (
+    sessionId: string,
+    source: AudioSource,
+  ) => Promise<StreamStartOptions>;
   /** True only for AWS microphone + tab capture, using ONE stereo WebSocket. */
   readonly stereo?: boolean;
+  readonly startStreamClock?: () => number;
   readonly requestStereoCapability?: (sessionId: string) => Promise<StreamStartOptions>;
   readonly createStereoCapture?: CaptureFactory;
   readonly createTransport?: (handlers: StreamClientHandlers) => {
@@ -103,7 +106,10 @@ export class SeparateStreamAdapter {
         });
       };
       const adapter = new DirectStreamAdapter({
-        requestCapability: this.options.requestCapability,
+        requestCapability: (id) => this.options.requestCapability(id, source),
+        ...(this.options.startStreamClock
+          ? { startStreamClock: this.options.startStreamClock }
+          : {}),
         createCapture: (onChunk, onStatus, onEnded) =>
           this.options.createCapture
             ? this.options.createCapture(source, onChunk, onStatus, onEnded)
@@ -162,6 +168,7 @@ export class SeparateStreamAdapter {
     this.captureStatus = {};
     const adapter = new DirectStreamAdapter({
       requestCapability,
+      ...(this.options.startStreamClock ? { startStreamClock: this.options.startStreamClock } : {}),
       createCapture: (onChunk, onStatus, onEnded) =>
         this.options.createStereoCapture
           ? this.options.createStereoCapture(onChunk, onStatus, onEnded)

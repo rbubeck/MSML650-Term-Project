@@ -16,12 +16,19 @@ export class LiveSession {
   private creating: Promise<string> | undefined;
   private readonly finals = new Map<string, PendingFinal>();
   private tail = Promise.resolve();
+  private firstAudioAtMs?: number;
 
   constructor(
     private readonly api: Pick<TeamApi, 'createSession' | 'uploadFinalSegments'>,
     private readonly newKey: () => string = () => crypto.randomUUID(),
   ) {
     this.createKey = newKey();
+  }
+
+  startStreamClock(): number {
+    const now = performance.now();
+    this.firstAudioAtMs ??= now;
+    return Math.round(now - this.firstAudioAtMs);
   }
 
   ensure(): Promise<string> {

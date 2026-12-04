@@ -1,0 +1,8 @@
+# ADR-015 Live speaker attribution
+
+Status proposed for affected-owner review. Implementation requested on the feature branch.
+
+- Group meeting opens one mono microphone stream and one mono meeting audio stream under one application session. The browser automatically requests speaker labels for meeting audio. It uses the signed-in profile name for microphone headings in the UI. Microphone-only capture uses one plain mono stream. Two concurrent mono connections can increase transcribed audio usage.
+- The stream URL API accepts optional `speakerDiarization: true` for mono. The browser preserves the speaker numbers scoped to each provider stream and displays recording-wide anonymous labels in transcript order. When attribution is unavailable, the UI displays Meeting audio. Reconnect starts a new scope and does not match voices across connections.
+- Final uploads and History carry optional source and speaker turn metadata. Turns store UTF-16 offsets and provider-relative start times in the existing final item. An optional browser-relative stream offset aligns turns from concurrent sources on the recording timeline. Each source offset is sampled on its first PCM chunk. Ordering is approximate because capture and provider timing can differ. Historical finals without offsets retain their stream-relative ordering. The API validates the metadata and includes it in duplicate detection. Older records and upload clients remain compatible.
+- History and the existing completion export use the stored attribution. New exports keep microphone attribution generic and number meeting speakers. Previously written exports keep their original content. No new table, index, bucket, or IAM permission is required.

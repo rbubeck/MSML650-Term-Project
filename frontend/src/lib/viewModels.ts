@@ -1,3 +1,5 @@
+import type { TranscriptLine } from '@live-transcription/contracts';
+
 /** UI-only display models for fake-backed development.
  * These are NOT network DTOs, persisted session states, or approved team contracts.
  * Replace boundary mapping with Zod-inferred types when contracts are accepted.
@@ -9,10 +11,15 @@ export interface CaptionView {
   id: string;
   speaker: string;
   timestampMs: number;
+  providerEndMs?: number;
+  source?: 'microphone' | 'system';
   text: string;
   phase: CaptionPhase;
+  speakerLabels?: 'shown' | 'unmatched' | 'missing';
+  lines?: readonly TranscriptLine[];
   /** Browser-local capture period; a pause/resume starts the next period. */
   streamEpoch?: number;
+  streamOffsetMs?: number | undefined;
 }
 
 export interface SessionView {

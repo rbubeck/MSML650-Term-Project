@@ -26,6 +26,23 @@ function stateLabel(phase: ReturnType<typeof composeTranscriptBlocks>[number]['p
   }
 }
 
+function speakerLabelStatus(captions: readonly CaptionView[]): string | undefined {
+  if (captions.some(({ speakerLabels }) => speakerLabels === 'shown'))
+    return 'Speaker labels shown';
+  if (captions.some(({ speakerLabels }) => speakerLabels === 'unmatched')) {
+    return 'Speaker labels received but could not be matched to text';
+  }
+  if (
+    captions.some(({ speakerLabels, phase }) => speakerLabels === 'missing' && phase !== 'partial')
+  ) {
+    return 'No speaker labels in final captions yet';
+  }
+  if (captions.some(({ speakerLabels }) => speakerLabels === 'missing')) {
+    return 'Waiting for speaker labels';
+  }
+  return undefined;
+}
+
 export function ContinuousTranscript({
   captions,
   active = false,
@@ -33,6 +50,7 @@ export function ContinuousTranscript({
   simulated = false,
 }: Props) {
   const blocks = composeTranscriptBlocks(captions);
+  const labelStatus = context === 'live' ? speakerLabelStatus(captions) : undefined;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [followLatest, setFollowLatest] = useState(true);
 
@@ -75,6 +93,7 @@ export function ContinuousTranscript({
         <article className="transcript-document" aria-label="Formatted transcript document">
           <header className="transcript-document-meta">
             <span>{context === 'history' ? 'Saved transcript' : 'Live transcript'}</span>
+            {labelStatus && <span>{labelStatus}</span>}
             <span>{simulated ? 'Simulated' : stateLabel(documentPhase(blocks))}</span>
           </header>
           <div className="transcript-document-body">
@@ -85,11 +104,13 @@ export function ContinuousTranscript({
                   <span>{formatClock(block.startMs)}</span>
                 </div>
 
-                {index > 0 && blocks[index - 1]?.streamEpoch !== block.streamEpoch && (
-                  <div className="transcript-resume-divider">
-                    <span>Resumed {formatClock(block.startMs)}</span>
-                  </div>
-                )}
+                {index > 0 &&
+                  !block.usesRecordingTimeline &&
+                  blocks[index - 1]?.streamEpoch !== block.streamEpoch && (
+                    <div className="transcript-resume-divider">
+                      <span>Resumed {formatClock(block.startMs)}</span>
+                    </div>
+                  )}
                 <p>
                   {block.finalText && <span>{block.finalText}</span>}
                   {block.partialText && (

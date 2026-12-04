@@ -19,6 +19,8 @@ import type {
 import type { ControlRepository } from '../control-lambda.js';
 import type { AllocateStreamResult, Clock } from '../ports.js';
 import {
+  compareTranscriptPositions,
+  formatTranscriptExport,
   savedSegmentSchema,
   sessionSchema,
   uploadSegmentsResponseSchema,
@@ -320,7 +322,7 @@ export class DynamoControlRepository implements ControlRepository {
     const session = await this.owned(ownerId, id);
     if (session?.state !== 'COMPLETED') return missing;
     const finals = await this.readFinals(id);
-    return ok(finals.map(({ text }) => text).join('\n'));
+    return ok(formatTranscriptExport(finals));
   }
 
   private async readFinals(id: string): Promise<SavedSegment[]> {
@@ -332,8 +334,9 @@ export class DynamoControlRepository implements ControlRepository {
           TableName: this.tables.segments,
           KeyConditionExpression: 'sessionId = :id AND begins_with(segmentKey, :prefix)',
           ExpressionAttributeValues: { ':id': id, ':prefix': FINAL_PREFIX },
-          ProjectionExpression: 'streamEpoch, resultId, startMs, endMs, #text, provenance',
-          ExpressionAttributeNames: { '#text': 'text' },
+          ProjectionExpression:
+            'streamEpoch, resultId, startMs, endMs, #text, provenance, #source, speakerTurns, streamOffsetMs',
+          ExpressionAttributeNames: { '#text': 'text', '#source': 'source' },
           ConsistentRead: true,
           ...(nextKey ? { ExclusiveStartKey: nextKey } : {}),
         }),
@@ -344,8 +347,7 @@ export class DynamoControlRepository implements ControlRepository {
 
     finals.sort(
       (a, b) =>
-        a.streamEpoch - b.streamEpoch ||
-        a.startMs - b.startMs ||
+        compareTranscriptPositions(a, b) ||
         Buffer.compare(Buffer.from(a.resultId), Buffer.from(b.resultId)),
     );
     return finals;
@@ -584,7 +586,16 @@ export class DynamoControlRepository implements ControlRepository {
         sessionId,
         segmentKey: `${FINAL_PREFIX}${segment.streamEpoch}#${hash(segment.resultId)}`,
       },
-      fingerprint: hash([segment.startMs, segment.endMs, segment.text]),
+      fingerprint: hash([
+        segment.startMs,
+        segment.endMs,
+        segment.text,
+        // Keep fingerprints for legacy items and receipts compatible.
+        ...(segment.source || segment.speakerTurns ? [segment.source, segment.speakerTurns] : []),
+        ...(segment.streamOffsetMs === undefined
+          ? []
+          : [{ streamOffsetMs: segment.streamOffsetMs }]),
+      ]),
     }));
     const fingerprint = hash(finals.map(({ key, fingerprint }) => [key.segmentKey, fingerprint]));
     const time = nowSeconds(now);

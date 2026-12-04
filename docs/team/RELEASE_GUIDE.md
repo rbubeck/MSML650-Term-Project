@@ -37,6 +37,14 @@ Person 2 and Person 4 settle the completion and paginated read contracts and sto
 3. Build the frontend from the same reviewed release revision and publish `frontend/dist` to the Amplify development branch. Provide the control API stage URL and public Cognito settings in the ignored build environment. Allow the exact frontend HTTPS origin in CORS, with the deployed methods and `authorization`, `content-type`, and `idempotency-key`. See the [frontend build instructions](../../frontend/README.md).
 4. Verify the hosted application with the checks below. Use the approved account and Region, consenting participants or synthetic audio, a bounded test budget, and a named rollback and cleanup owner. Record failures before expanding access. See [AWS testing and release evidence](../runbooks/aws-development-testing.md).
 
+## Speaker diarization and saved audio-source labels
+
+This feature is implemented on the feature branch and awaits affected-owner review and live AWS verification. See [ADR-015](../adr/015-live-speaker-attribution.md).
+
+1. In Ohio (`us-east-2`), deploy the shared control Lambda from the reviewed revision before deploying the frontend. Use the existing API integrations, Lambda role (including `transcribe:StartStreamTranscriptionWebSocket`), DynamoDB tables, and `TRANSCRIPTS_BUCKET`. Speaker labels are enabled in the signed WebSocket request. No AWS console toggle, additional IAM grants, or DynamoDB migration is required. [Lambda deployment runbook](../runbooks/shared-control-lambda.md) · [Amazon Transcribe speaker partitioning](https://docs.aws.amazon.com/transcribe/latest/dg/diarization.html#diarization-streaming)
+2. Deploy the matching Amplify frontend. The GitHub Actions workflow deploys the frontend on `main` when `CLOUDSCRIBE_DEPLOY_ENABLED` is `true`. Keep the previous Lambda version and frontend artifact available for rollback. If reverting both, roll back the frontend first.
+3. In **Microphone** mode, verify the profile name appears on the live transcript and in History. In **Group meeting**, share a tab with two consenting speakers and verify **Speaker 1**, **Speaker 2**, and the profile name appear in recording-time order. Group meeting uses two mono streams, which can increase billed audio usage. Stop and compare History with the new S3 export, where the local speaker is labeled **Microphone**. Reconnect and verify new meeting speaker numbers are allocated. Older exports retain their original contents.
+
 ## Release checks
 
 | Check | Pass condition |

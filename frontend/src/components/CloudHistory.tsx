@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { SessionActions, type SessionChange } from './SessionActions';
-import type { SessionDetail, SessionPage } from '@live-transcription/contracts';
+import {
+  transcriptLines,
+  type SessionDetail,
+  type SessionPage,
+} from '@live-transcription/contracts';
 import { cognitoAuth } from '../auth/cognito';
+import { sourceLabel } from '../lib/sourceLabels';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { ContinuousTranscript } from './ContinuousTranscript';
@@ -26,7 +31,13 @@ function sessionLabel({ title, createdAt }: { title: string; createdAt: string }
     : { title, date: sessionDateTime.format(created) };
 }
 
-function CloudTranscript({ sessionId }: { sessionId: string }) {
+function CloudTranscript({
+  sessionId,
+  displayName,
+}: {
+  sessionId: string;
+  displayName?: string | undefined;
+}) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -71,11 +82,16 @@ function CloudTranscript({ sessionId }: { sessionId: string }) {
   const captions =
     detail?.segments.items.map((segment) => ({
       id: `${segment.streamEpoch}:${segment.resultId}`,
-      speaker: 'Source not saved',
+      speaker: segment.source ? sourceLabel(segment.source, displayName) : 'Source not saved',
+      lines: transcriptLines(
+        segment,
+        segment.source ? sourceLabel(segment.source, displayName) : undefined,
+      ),
       timestampMs: segment.startMs,
       text: segment.text,
       phase: 'save-acknowledged' as const,
       streamEpoch: segment.streamEpoch,
+      streamOffsetMs: segment.streamOffsetMs,
     })) ?? [];
   const label = detail && sessionLabel(detail);
 
@@ -130,8 +146,10 @@ export function CloudHistory({
   onChanged,
   onMessage,
   onSelect,
+  displayName,
 }: {
   initialSessionId: string;
+  displayName?: string | undefined;
   onChanged: (change: SessionChange) => void;
   onMessage: (message: string) => void;
   onSelect: (id: string) => void;
@@ -239,7 +257,7 @@ export function CloudHistory({
         )}
         <section className="panel history-detail" aria-label="Saved transcript">
           {sessionId ? (
-            <CloudTranscript key={sessionId} sessionId={sessionId} />
+            <CloudTranscript key={sessionId} sessionId={sessionId} displayName={displayName} />
           ) : (
             <p className="padded-muted">
               {loading ? 'Loading transcript history…' : 'Your transcripts will appear here.'}

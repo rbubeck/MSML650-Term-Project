@@ -106,6 +106,9 @@ export function createTranscribeUrlSigner(credentials: CredentialsProvider): Tra
                 'number-of-channels': '2',
               }
             : {}),
+          ...(input.speakerDiarization && input.channels !== 2
+            ? { 'show-speaker-label': 'true' }
+            : {}),
         },
       });
 

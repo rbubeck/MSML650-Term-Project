@@ -1,3 +1,4 @@
+import type { SpeakerTurn } from '@live-transcription/contracts';
 import type { CaptionPhase } from '../lib/viewModels';
 
 export interface LiveCaptionEvent {
@@ -8,6 +9,9 @@ export interface LiveCaptionEvent {
   endMs: number;
   /** Present for stereo AWS streams; not inferred from speech or loudness. */
   channelId?: 'ch_0' | 'ch_1';
+  speakerLabelsReceived?: true;
+  speakerTurns?: SpeakerTurn[];
+  streamOffsetMs?: number;
   phase: Extract<CaptionPhase, 'partial' | 'final-observed'>;
 }
 

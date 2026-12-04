@@ -46,9 +46,11 @@ export type StreamUrlHandler = (event: ApiGatewayEvent) => Promise<ApiGatewayRes
 const allowAll: RateLimiter = { check: () => Promise.resolve('ALLOW') };
 const silentLogger: Logger = { log: () => undefined };
 
-type ParsedBody = { readonly ok: true; readonly channels: 1 | 2 } | { readonly ok: false };
+type ParsedBody =
+  | { readonly ok: true; readonly channels: 1 | 2; readonly speakerDiarization?: true | undefined }
+  | { readonly ok: false };
 
-/** The body is optional. If present it must be JSON that matches the (empty) request schema. */
+/** The body is optional. If present it must be JSON that matches the stream URL request schema. */
 function parseBody(event: ApiGatewayEvent): ParsedBody {
   const raw = event.body;
   if (raw === undefined || raw === null) return { ok: true, channels: 1 };
@@ -64,7 +66,13 @@ function parseBody(event: ApiGatewayEvent): ParsedBody {
     return { ok: false };
   }
   const check = requestStreamUrlRequestSchema.safeParse(parsed);
-  return check.success ? { ok: true, channels: check.data.channels ?? 1 } : { ok: false };
+  return check.success
+    ? {
+        ok: true,
+        channels: check.data.channels ?? 1,
+        speakerDiarization: check.data.speakerDiarization,
+      }
+    : { ok: false };
 }
 
 /** Formats an instant as ISO 8601 UTC with whole seconds, e.g. `2026-11-06T16:01:00Z`. */
@@ -126,6 +134,7 @@ export function createStreamUrlHandler(deps: StreamUrlHandlerDependencies): Stre
           expiresInSeconds: config.expirySeconds,
           signingDate,
           ...(body.channels === 2 ? { channels: 2 as const } : {}),
+          ...(body.speakerDiarization ? { speakerDiarization: true as const } : {}),
         });
       } catch {
         // The signer's error is deliberately dropped: it could contain the URL,

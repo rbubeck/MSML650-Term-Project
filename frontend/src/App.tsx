@@ -12,7 +12,7 @@ import './profile-personalization.css';
 import { ThemeToggle } from './components/ThemeToggle';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { SessionPage } from '@live-transcription/contracts';
+import { transcriptLines, type SessionPage } from '@live-transcription/contracts';
 import {
   Activity,
   ArrowUpRight,
@@ -53,6 +53,7 @@ import type { AccountView } from './auth/cognito';
 import { config, hasCloudConfig, hasAuthConfig } from './config';
 import { sourceLabel } from './lib/sourceLabels';
 import { visualLevel } from './audio/sourceCapture';
+import { mergeLiveCaption } from './lib/continuousTranscript';
 import { audioFormatLabel, audioSourceExplanation } from './audio/sourcePresentation';
 import {
   SeparateStreamAdapter,
@@ -720,30 +721,17 @@ export function App() {
 
     const adapter = new SeparateStreamAdapter({
       selection: { microphone, system },
-      stereo: config.mode === 'aws' && microphone && system,
-      requestStereoCapability: async () => {
-        if (!api || !liveSession) throw new Error('Cloud session creation is unavailable.');
-        const capability = await api.requestStereoStreamCapability(await liveSession.ensure());
-        // Fail closed: NEVER send two-channel PCM to a mono signed connection.
-        const signed = new URL(capability.url);
-        if (
-          capability.channels !== 2 ||
-          signed.searchParams.get('number-of-channels') !== '2' ||
-          signed.searchParams.get('enable-channel-identification') !== 'true'
-        ) {
-          throw new Error(
-            'The deployed AWS backend has not enabled stereo channel identification. Ask your teammate to deploy the v5 signer update.',
-          );
-        }
-        return { url: capability.url, streamEpoch: capability.streamEpoch };
-      },
-      requestCapability: async () => {
+      ...(liveSession ? { startStreamClock: () => liveSession.startStreamClock() } : {}),
+      requestCapability: async (_, source) => {
         if (!api || !liveSession)
           return {
             url: 'wss://local-fake.invalid/stream-transcription-websocket',
             streamEpoch: Date.now(),
           };
-        const capability = await api.requestStreamCapability(await liveSession.ensure());
+        const capability = await api.requestStreamCapability(
+          await liveSession.ensure(),
+          source === 'system',
+        );
         return { url: capability.url, streamEpoch: capability.streamEpoch };
       },
       ...(config.mode === 'mock' ? { createTransport: createFakeTranscribeTransport } : {}),
@@ -794,22 +782,51 @@ export function App() {
     return {
       onCaption: (event) => {
         if (micRef.current !== adapter) return;
+        const {
+          source,
+          streamEpoch,
+          streamOffsetMs,
+          resultId,
+          startMs,
+          endMs,
+          text,
+          speakerTurns,
+        } = event;
+        const identifySpeakers = liveSession !== null && source === 'system';
+        const segment = {
+          source,
+          streamEpoch,
+          resultId,
+          startMs,
+          endMs,
+          text,
+          ...(streamOffsetMs === undefined ? {} : { streamOffsetMs }),
+          ...(identifySpeakers && speakerTurns ? { speakerTurns } : {}),
+        };
         const caption: CaptionView = {
           id: `${liveSession ? '' : `${event.source}:`}${event.streamEpoch}:${event.resultId}`,
-          speaker: sourceLabel(event.source, account?.displayName),
-          timestampMs: event.startMs,
+          speaker: sourceLabel(source, account?.displayName),
+          ...(streamOffsetMs === undefined ? {} : { streamOffsetMs }),
+          ...(identifySpeakers
+            ? {
+                speakerLabels: segment.speakerTurns
+                  ? 'shown'
+                  : event.speakerLabelsReceived
+                    ? 'unmatched'
+                    : 'missing',
+              }
+            : {}),
+          ...(segment.speakerTurns ? { lines: transcriptLines(segment) } : {}),
+          source,
+          timestampMs: startMs,
+          providerEndMs: endMs,
           text: event.text,
           phase: event.phase,
           streamEpoch: liveSession ? event.streamEpoch : captureRun,
         };
-        setLiveDemoCaptions((current) => {
-          const previous = current.find((item) => item.id === caption.id);
-          if (previous && previous.phase !== 'partial') return current;
-          return [...current.filter((item) => item.id !== caption.id), caption];
-        });
+        setLiveDemoCaptions((current) => mergeLiveCaption(current, caption));
         if (liveSession && event.phase === 'final-observed') {
-          const { streamEpoch, resultId, startMs, endMs, text } = event;
-          liveSession.saveFinal({ streamEpoch, resultId, startMs, endMs, text }, (phase) => {
+          liveSession.saveFinal(segment, (phase) => {
             if (cloudSessionRef.current !== liveSession) return;
             setLiveDemoCaptions((current) =>
               current.map((item) => (item.id === caption.id ? { ...item, phase } : item)),
@@ -1420,7 +1437,13 @@ export function App() {
                                   ? 'Capture interrupted'
                                   : 'Session'}
                         </strong>
-                        <span>{audioFormatLabel(config.mode, audioSelection)}</span>
+                        <span>
+                          {audioFormatLabel(
+                            config.mode,
+                            audioSelection,
+                            useSystemAudio && config.mode === 'aws',
+                          )}
+                        </span>
                       </div>
                     </div>
                     <div className="live-levels" aria-label="Audio input levels">
@@ -1521,7 +1544,11 @@ export function App() {
                   </footer>
                   {useSystemAudio && micStatus === 'requesting' && (
                     <p className="recording-hint">
-                      {audioSourceExplanation(config.mode, audioSelection)}
+                      {audioSourceExplanation(
+                        config.mode,
+                        audioSelection,
+                        useSystemAudio && config.mode === 'aws',
+                      )}
                     </p>
                   )}
                 </>
@@ -1533,6 +1560,7 @@ export function App() {
             <CloudHistory
               key={`${account.label}:${selectedId}:${version}`}
               initialSessionId={selectedId}
+              displayName={account.displayName}
               onChanged={cloudSessionChanged}
               onMessage={setToast}
               onSelect={selectSession}

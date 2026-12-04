@@ -47,6 +47,7 @@ interface OracleInput {
   readonly expiresIn: number;
   readonly signingDate: Date;
   readonly sessionToken: string | undefined;
+  readonly speakerDiarization?: true;
 }
 
 /**
@@ -69,6 +70,7 @@ function oracleSignature(input: OracleInput): { signature: string; signingKeyHex
     'media-encoding': 'pcm',
     'sample-rate': '16000',
   };
+  if (input.speakerDiarization) params['show-speaker-label'] = 'true';
   if (input.sessionToken !== undefined) params['X-Amz-Security-Token'] = input.sessionToken;
 
   const canonicalQuery = Object.keys(params)
@@ -141,6 +143,24 @@ describe('createTranscribeUrlSigner', () => {
     });
     expect(url.hostname).toBe('transcribestreaming.eu-west-2.amazonaws.com');
     expect(url.searchParams.get('X-Amz-Signature')).toBe(expected.signature);
+  });
+
+  it('signs speaker labels on mono streams and omits them from stereo streams', async () => {
+    const signer = createTranscribeUrlSigner(credentials);
+    const url = new URL(await signer.sign({ ...baseInput, speakerDiarization: true }));
+    const expected = oracleSignature({
+      ...baseInput,
+      expiresIn: baseInput.expiresInSeconds,
+      speakerDiarization: true,
+      sessionToken: SESSION_TOKEN,
+    });
+    expect(url.searchParams.get('show-speaker-label')).toBe('true');
+    expect(url.searchParams.get('X-Amz-Signature')).toBe(expected.signature);
+    expect(url.searchParams.has('enable-channel-identification')).toBe(false);
+
+    const stereo = new URL(await signer.sign({ ...baseInput, channels: 2 }));
+    expect(stereo.searchParams.get('enable-channel-identification')).toBe('true');
+    expect(stereo.searchParams.has('show-speaker-label')).toBe(false);
   });
 
   it('builds the documented endpoint, parameters and signed header list', async () => {

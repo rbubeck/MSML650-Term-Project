@@ -33,6 +33,7 @@ export interface DirectStreamAdapterOptions {
   readonly requestCapability: (sessionId: string) => Promise<StreamStartOptions>;
   readonly createCapture: CaptureFactory;
   readonly createTransport?: TransportFactory;
+  readonly startStreamClock?: () => number;
   readonly onCaptureStatus?: (status: SourceCaptureStatus) => void;
 }
 
@@ -53,6 +54,7 @@ export class DirectStreamAdapter implements StreamUIAdapter {
     }
     this.connecting = true;
     let failed = false;
+    let streamOffsetMs: number | undefined;
     const transport = (this.options.createTransport ?? ((h) => new TranscribeStreamClient(h)))({
       onPartial: (result) =>
         handlers.onCaption({
@@ -62,6 +64,9 @@ export class DirectStreamAdapter implements StreamUIAdapter {
           startMs: result.startMs,
           endMs: result.endMs,
           phase: 'partial',
+          ...(streamOffsetMs === undefined ? {} : { streamOffsetMs }),
+          ...(result.speakerLabelsReceived ? { speakerLabelsReceived: true as const } : {}),
+          ...(result.speakerTurns ? { speakerTurns: result.speakerTurns } : {}),
           ...(result.channelId ? { channelId: result.channelId } : {}),
         }),
       onFinal: (result) =>
@@ -72,6 +77,9 @@ export class DirectStreamAdapter implements StreamUIAdapter {
           startMs: result.startMs,
           endMs: result.endMs,
           phase: 'final-observed',
+          ...(streamOffsetMs === undefined ? {} : { streamOffsetMs }),
+          ...(result.speakerLabelsReceived ? { speakerLabelsReceived: true as const } : {}),
+          ...(result.speakerTurns ? { speakerTurns: result.speakerTurns } : {}),
           ...(result.channelId ? { channelId: result.channelId } : {}),
         }),
       onError: (error) => {
@@ -91,6 +99,7 @@ export class DirectStreamAdapter implements StreamUIAdapter {
     const capture = this.options.createCapture(
       (chunk) => {
         if (this.transport !== transport) return;
+        streamOffsetMs ??= this.options.startStreamClock?.();
         const audio = this.paused ? new Uint8Array(chunk.pcm.byteLength) : chunk.pcm;
         // The stream client emits a safe onError for buffer overflow/invalid audio.
         if (!transport.sendAudio(audio) && !failed) {

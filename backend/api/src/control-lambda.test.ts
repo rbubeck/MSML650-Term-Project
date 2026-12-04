@@ -118,7 +118,8 @@ function fixture() {
             Items: [...items.values()].filter(
               (row) =>
                 row['userId'] === ExpressionAttributeValues?.[':owner'] &&
-                row['kind'] === 'SESSION' &&
+                typeof row['sessionKey'] === 'string' &&
+                row['sessionKey'].startsWith(String(ExpressionAttributeValues?.[':prefix'])) &&
                 row['state'] !== 'DELETING',
             ),
           };
@@ -373,6 +374,15 @@ describe('durable shared Lambda', () => {
     const next = await f.history(detail, 'owner', { limit: '1', cursor: segments.nextCursor });
     expect(JSON.parse(next.body).segments.items).toMatchObject([{ text: 'Second' }]);
     expect((await f.history(list, 'owner', { cursor: segments.nextCursor })).statusCode).toBe(400);
+
+    const ownerRows = [...f.items.values()].filter((row) => row['userId'] === 'owner');
+    expect(ownerRows.some((row) => row['kind'] === 'ISSUED_EPOCH')).toBe(true);
+    expect(ownerRows.some((row) => row['kind'] === 'RECEIPT')).toBe(true);
+    expect(
+      ownerRows.filter(
+        (row) => row['kind'] === 'SESSION' && String(row['sessionKey']).startsWith('session#'),
+      ),
+    ).toHaveLength(1);
   });
 
   it('completes an owned session once and closes it to new streaming and saves', async () => {
@@ -492,6 +502,38 @@ describe('durable shared Lambda', () => {
     expect(failed.body).not.toContain('Synthetic database failure');
     f.send.mockImplementation(implementation);
     expect((await f.upload()).body).toContain('SAVED');
+  });
+
+  it('denies a second delete, a retried delete, and a reused create key after deletion', async () => {
+    const f = fixture();
+    await f.create();
+
+    const first = await f.call(deleteRoute, undefined, null);
+    expect(first.statusCode).toBe(204);
+
+    expect((await f.call(deleteRoute, undefined, null)).statusCode).toBe(404);
+    expect((await f.call(deleteRoute, undefined, null, 'other')).statusCode).toBe(404);
+
+    expect((await f.history('GET /v1/sessions/{sessionId}', 'owner')).statusCode).toBe(404);
+    expect((await f.call(completeRoute, {}, null)).statusCode).toBe(404);
+    expect((await f.call(signRoute)).statusCode).toBe(404);
+
+    const reusedKey = await f.create();
+    expect(reusedKey.statusCode).toBe(409);
+    expect(JSON.parse(reusedKey.body).error.code).toBe('STATE_CONFLICT');
+  });
+
+  it('deletes a STREAMING session and cuts off further signing and uploads', async () => {
+    const f = fixture();
+    await f.create();
+    expect((await f.call(signRoute)).statusCode).toBe(200);
+
+    const deleted = await f.call(deleteRoute, undefined, null);
+    expect(deleted.statusCode).toBe(204);
+
+    expect((await f.call(signRoute)).statusCode).toBe(404);
+    expect((await f.upload()).statusCode).toBe(404);
+    expect((await f.history('GET /v1/sessions', 'owner')).body).toContain('"items":[]');
   });
 
   it('does not touch storage or signing on unknown routes, ID tokens, and invalid requests', async () => {

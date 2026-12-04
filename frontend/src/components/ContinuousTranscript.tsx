@@ -1,4 +1,4 @@
-import { composeTranscriptBlocks } from '../lib/continuousTranscript';
+import { composeTranscriptBlocks, documentPhase } from '../lib/continuousTranscript';
 import { useEffect, useRef, useState } from 'react';
 import type { CaptionView } from '../lib/viewModels';
 import { formatClock } from '../lib/viewModels';
@@ -75,7 +75,7 @@ export function ContinuousTranscript({
         <article className="transcript-document" aria-label="Formatted transcript document">
           <header className="transcript-document-meta">
             <span>{context === 'history' ? 'Saved transcript' : 'Live transcript'}</span>
-            <span>{simulated ? 'Simulated' : stateLabel(blocks.at(-1)!.phase)}</span>
+            <span>{simulated ? 'Simulated' : stateLabel(documentPhase(blocks))}</span>
           </header>
           <div className="transcript-document-body">
             {blocks.map((block, index) => (

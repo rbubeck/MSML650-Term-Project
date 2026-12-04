@@ -27,9 +27,25 @@
 }
 
 .cloud-history-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   flex: none;
   padding: 22px clamp(18px, 3vw, 36px);
   border-bottom: 1px solid #28374f;
+}
+
+.cloud-history-heading > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.cloud-history-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .cloud-history-heading h2 {

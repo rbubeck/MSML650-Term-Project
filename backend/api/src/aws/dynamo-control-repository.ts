@@ -37,6 +37,7 @@ const LIMIT = 4;
 const RECEIPT_SECONDS = 24 * 60 * 60;
 const FINAL_PREFIX = 'final#';
 const CREATE_RECEIPT_PREFIX = 'receipt#create#';
+const SESSION_PREFIX = 'session#';
 const conflict = { status: 'STATE_CONFLICT' } as const;
 const missing = { status: 'NOT_FOUND' } as const;
 const invalid = { status: 'INVALID_INPUT' } as const;
@@ -65,6 +66,11 @@ function historyPage<T>(
 
 function sessionKey(owner: string, id: string) {
   return { userId: owner, sessionKey: id };
+}
+
+/** Key for the actual SESSION item, distinguishable by sort-key prefix from epoch/receipt rows. */
+function sessionItemKey(owner: string, id: string) {
+  return sessionKey(owner, SESSION_PREFIX + id);
 }
 
 function epochPrefix(id: string) {
@@ -127,7 +133,7 @@ export class DynamoControlRepository implements ControlRepository {
   }
 
   private async owned(owner: string, id: string): Promise<Session | undefined> {
-    const item = await this.get(this.tables.sessions, sessionKey(owner, id));
+    const item = await this.get(this.tables.sessions, sessionItemKey(owner, id));
     if (item?.['kind'] !== 'SESSION' || item['state'] === 'DELETING') return undefined;
     return publicSession(item);
   }
@@ -157,7 +163,7 @@ export class DynamoControlRepository implements ControlRepository {
     return {
       ConditionCheck: {
         TableName: this.tables.sessions,
-        Key: sessionKey(owner, id),
+        Key: sessionItemKey(owner, id),
         ConditionExpression:
           '#kind = :session AND #state = :streaming' +
           (minimumEpoch === undefined ? '' : ' AND streamEpoch >= :epoch'),
@@ -193,7 +199,7 @@ export class DynamoControlRepository implements ControlRepository {
           {
             Put: {
               TableName: this.tables.sessions,
-              Item: { ...sessionKey(ownerId, session.sessionId), ...session, kind: 'SESSION' },
+              Item: { ...sessionItemKey(ownerId, session.sessionId), ...session, kind: 'SESSION' },
               ConditionExpression: 'attribute_not_exists(sessionKey)',
             },
           },
@@ -210,7 +216,7 @@ export class DynamoControlRepository implements ControlRepository {
       const result = await this.client.send(
         new UpdateCommand({
           TableName: this.tables.sessions,
-          Key: sessionKey(ownerId, id),
+          Key: sessionItemKey(ownerId, id),
           ConditionExpression: '#kind = :session AND (#state = :created OR #state = :streaming)',
           UpdateExpression:
             'SET #state = :streaming, streamEpoch = streamEpoch + :one, updatedAt = :now',
@@ -242,7 +248,7 @@ export class DynamoControlRepository implements ControlRepository {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tables.sessions,
-          Key: sessionKey(ownerId, id),
+          Key: sessionItemKey(ownerId, id),
           ConditionExpression: '#kind = :session AND #state IN (:created, :streaming)',
           UpdateExpression: 'SET #state = :completed, completedAt = :now, updatedAt = :now',
           ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
@@ -259,7 +265,7 @@ export class DynamoControlRepository implements ControlRepository {
       return { ...ok(publicSession(Attributes ?? {})), exported: false };
     } catch (error) {
       if (errorName(error) !== 'ConditionalCheckFailedException') throw error;
-      const item = await this.get(this.tables.sessions, sessionKey(ownerId, id));
+      const item = await this.get(this.tables.sessions, sessionItemKey(ownerId, id));
       if (item?.['kind'] !== 'SESSION' || item['state'] === 'DELETING') return missing;
       if (item['state'] !== 'COMPLETED') return conflict;
       return { ...ok(publicSession(item)), exported: item['transcriptExported'] === true };
@@ -273,12 +279,12 @@ export class DynamoControlRepository implements ControlRepository {
       const page: QueryCommandOutput = await this.client.send(
         new QueryCommand({
           TableName: this.tables.sessions,
-          KeyConditionExpression: 'userId = :owner',
-          FilterExpression: '#kind = :session AND #state <> :deleting',
-          ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
+          KeyConditionExpression: 'userId = :owner AND begins_with(sessionKey, :prefix)',
+          FilterExpression: '#state <> :deleting',
+          ExpressionAttributeNames: { '#state': 'state' },
           ExpressionAttributeValues: {
             ':owner': ownerId,
-            ':session': 'SESSION',
+            ':prefix': SESSION_PREFIX,
             ':deleting': 'DELETING',
           },
           ConsistentRead: true,
@@ -349,7 +355,7 @@ export class DynamoControlRepository implements ControlRepository {
     await this.client.send(
       new UpdateCommand({
         TableName: this.tables.sessions,
-        Key: sessionKey(ownerId, id),
+        Key: sessionItemKey(ownerId, id),
         ConditionExpression: '#kind = :session AND #state = :completed',
         UpdateExpression: 'SET transcriptExported = :exported',
         ExpressionAttributeNames: { '#state': 'state', '#kind': 'kind' },
@@ -371,7 +377,7 @@ export class DynamoControlRepository implements ControlRepository {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tables.sessions,
-          Key: sessionKey(ownerId, id),
+          Key: sessionItemKey(ownerId, id),
           ConditionExpression: '#kind = :session AND #state <> :deleting AND #title <> :title',
           UpdateExpression: 'SET #title = :title, updatedAt = :now',
           ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state', '#title': 'title' },
@@ -393,7 +399,7 @@ export class DynamoControlRepository implements ControlRepository {
   }
 
   async markSessionDeleting(ownerId: string, id: string): Promise<boolean> {
-    const key = sessionKey(ownerId, id);
+    const key = sessionItemKey(ownerId, id);
     try {
       await this.client.send(
         new UpdateCommand({
@@ -414,7 +420,7 @@ export class DynamoControlRepository implements ControlRepository {
   }
 
   async deleteSessionRecords(ownerId: string, id: string): Promise<boolean> {
-    const key = sessionKey(ownerId, id);
+    const key = sessionItemKey(ownerId, id);
     const item = await this.get(this.tables.sessions, key);
     if (item?.['kind'] !== 'SESSION' || item['state'] !== 'DELETING') return false;
 

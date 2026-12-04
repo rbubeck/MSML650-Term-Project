@@ -2,12 +2,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StereoSourceCapture } from './stereoSourceCapture';
 
 function fakeTrack() {
-  return {
-    readyState: 'live',
+  const listeners = new Set<() => void>();
+  const track = {
+    readyState: 'live' as 'live' | 'ended',
     stop: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: vi.fn((type: string, listener: () => void) => {
+      if (type === 'ended') listeners.add(listener);
+    }),
+    removeEventListener: vi.fn((type: string, listener: () => void) => {
+      if (type === 'ended') listeners.delete(listener);
+    }),
+    end() {
+      track.readyState = 'ended';
+      for (const listener of listeners) listener();
+    },
   };
+  return track;
 }
 
 function fakeStream(audioCount = 1, videoCount = 0) {
@@ -114,5 +124,48 @@ describe('StereoSourceCapture cleanup on startup failure', () => {
     await expect(capture.startProcessing()).rejects.toThrow('Resume failed');
 
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('StereoSourceCapture.acquire cancellation', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('BUG-003: cancels startup when display audio ends while the microphone is being acquired', async () => {
+    const display = fakeStream(1, 1);
+    const microphone = fakeStream();
+    const displayAudioTrack = display.getAudioTracks()[0]!;
+
+    let resolveGetUserMedia: (stream: typeof microphone) => void;
+    const pendingGetUserMedia = new Promise<typeof microphone>((resolve) => {
+      resolveGetUserMedia = resolve;
+    });
+
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getDisplayMedia: vi.fn().mockResolvedValue(display),
+        getUserMedia: vi.fn().mockReturnValue(pendingGetUserMedia),
+      },
+    });
+    vi.stubGlobal('window', { AudioWorkletNode: class {} });
+
+    const onEnded = vi.fn();
+    const capture = new StereoSourceCapture(vi.fn(), vi.fn(), onEnded);
+    const acquiring = capture.acquire();
+
+    // Let acquire() resolve getDisplayMedia and register the 'ended' listener
+    // before ending the display track, so the race is on the microphone await.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Display audio ends while getUserMedia is still pending.
+    displayAudioTrack.end();
+    resolveGetUserMedia!(microphone);
+    await acquiring.catch(() => undefined);
+
+    // Startup must not succeed with a since-ended display source: either acquire()
+    // rejected directly, or the 'ended' listener (now registered before the
+    // microphone await) already canceled it via stop().
+    expect((capture as unknown as { acquired: boolean }).acquired).toBe(false);
+    expect(microphone.getAudioTracks()[0]!.stop).toHaveBeenCalledTimes(1);
   });
 });

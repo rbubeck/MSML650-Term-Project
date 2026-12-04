@@ -45,10 +45,16 @@ function fakeAudioContext({
     },
     createChannelMerger: vi.fn(() => fakeNode()),
     createMediaStreamSource: vi.fn(() => fakeNode()),
-    createAnalyser: vi.fn(() => ({ ...fakeNode(), fftSize: 2048, getFloatTimeDomainData: vi.fn() })),
+    createAnalyser: vi.fn(() => ({
+      ...fakeNode(),
+      fftSize: 2048,
+      getFloatTimeDomainData: vi.fn(),
+    })),
     createGain: vi.fn(() => ({ ...fakeNode(), gain: { value: 0 } })),
     resume: vi.fn(
-      resumeRejects ? () => Promise.reject(new Error('Resume failed')) : () => Promise.resolve(undefined),
+      resumeRejects
+        ? () => Promise.reject(new Error('Resume failed'))
+        : () => Promise.resolve(undefined),
     ),
     close,
   };

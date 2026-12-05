@@ -1,4 +1,5 @@
 import type { CaptionView, SessionView } from '../lib/viewModels';
+import { downloadText } from '../lib/downloadText';
 
 /** Deliberately memory-only, fake-backed. No browser storage of raw audio or transcript text. */
 const sampleText: Array<[string, string]> = [
@@ -115,10 +116,5 @@ export function exportDemoTranscript(session: SessionView): void {
           `${segment.speaker} [${Math.floor(segment.timestampMs / 1_000)}s] ${segment.text}`,
       ),
   ].join('\n');
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${session.title.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}.txt`;
-  link.click();
-  URL.revokeObjectURL(url);
+  downloadText(session.title, content);
 }

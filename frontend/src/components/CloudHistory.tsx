@@ -1,6 +1,12 @@
-import { useEffect, useState } from 'react';
-import { transcriptLines, type SessionDetail } from '@live-transcription/contracts';
+import { useEffect, useRef, useState } from 'react';
+import {
+  formatTranscriptExport,
+  transcriptLines,
+  type SessionDetail,
+} from '@live-transcription/contracts';
+import { Download } from 'lucide-react';
 import { cognitoAuth } from '../auth/cognito';
+import { downloadText } from '../lib/downloadText';
 import { sourceLabel } from '../lib/sourceLabels';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
@@ -37,6 +43,11 @@ function CloudTranscript({
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
+  const downloadRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => downloadRef.current?.abort(), []);
 
   useEffect(() => {
     let current = true;
@@ -89,16 +100,59 @@ function CloudTranscript({
     })) ?? [];
   const label = detail && sessionLabel(detail);
 
+  async function downloadTranscript() {
+    if (!detail || !label || downloadRef.current) return;
+    const controller = new AbortController();
+    downloadRef.current = controller;
+    setDownloading(true);
+    setDownloadError(false);
+    try {
+      const segments = await api.getTranscriptSegments(
+        sessionId,
+        detail.segments,
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
+      downloadText(
+        label.title,
+        formatTranscriptExport(segments, { includeTimestamps: false, microphoneLabel: 'Host' }),
+      );
+    } catch {
+      if (!controller.signal.aborted) setDownloadError(true);
+    } finally {
+      downloadRef.current = null;
+      if (!controller.signal.aborted) setDownloading(false);
+    }
+  }
+
   return (
     <>
       {detail && label && (
         <>
           <header className="cloud-history-heading">
-            <h2>{label.title}</h2>
-            <p>
-              <time dateTime={detail.createdAt}>{label.date}</time> · {detail.languageCode}
-            </p>
+            <div>
+              <h2>{label.title}</h2>
+              <p>
+                <time dateTime={detail.createdAt}>{label.date}</time> · {detail.languageCode}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary small cloud-history-download"
+              disabled={
+                downloading || (!detail.segments.items.length && !detail.segments.nextCursor)
+              }
+              onClick={() => void downloadTranscript()}
+            >
+              <Download size={15} aria-hidden="true" />
+              {downloading ? 'Preparing download…' : 'Download TXT'}
+            </button>
           </header>
+          {downloadError && (
+            <p className="padded-muted" role="alert">
+              Could not download the full transcript. Please try again.
+            </p>
+          )}
           {captions.length > 0 ? (
             <div className="cloud-history-reader">
               <ContinuousTranscript captions={captions} context="history" />

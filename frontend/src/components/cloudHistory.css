@@ -42,7 +42,7 @@
   min-width: 0;
 }
 
-.cloud-history-delete {
+.cloud-history-download {
   display: inline-flex;
   align-items: center;
   gap: 6px;

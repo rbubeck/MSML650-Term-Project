@@ -51,15 +51,30 @@ export function createSpeakerLabeler() {
   };
 }
 
-export function formatTranscriptExport(segments: readonly AttributedText[]): string {
+export function formatTranscriptExport(
+  segments: readonly AttributedText[],
+  {
+    includeTimestamps = true,
+    microphoneLabel,
+  }: {
+    includeTimestamps?: boolean;
+    microphoneLabel?: string;
+  } = {},
+): string {
   const speakerLabel = createSpeakerLabeler();
   return segments
-    .flatMap((segment) => transcriptLines(segment).map((line) => ({ ...segment, ...line })))
+    .flatMap((segment) =>
+      transcriptLines(segment, segment.source === 'microphone' ? microphoneLabel : undefined).map(
+        (line) => ({ ...segment, ...line }),
+      ),
+    )
     .sort(compareTranscriptPositions)
     .map(({ label, speaker, text, startMs, streamOffsetMs, streamEpoch }) => {
       const heading = speaker === undefined ? label : speakerLabel(streamEpoch, speaker);
+      if (!heading) return text;
+      if (!includeTimestamps) return `${heading}: ${text}`;
       const elapsedMs = startMs + (streamOffsetMs ?? 0);
-      return heading ? `[${(elapsedMs / 1_000).toFixed(3)}s] ${heading}: ${text}` : text;
+      return `[${(elapsedMs / 1_000).toFixed(3)}s] ${heading}: ${text}`;
     })
     .join('\n');
 }

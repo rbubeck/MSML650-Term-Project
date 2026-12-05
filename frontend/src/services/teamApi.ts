@@ -10,6 +10,7 @@ import {
   uploadSegmentsRequestSchema,
   uploadSegmentsResponseSchema,
   type CreateSessionRequest,
+  type SavedSegmentPage,
   type SessionDetail,
   type SessionPage,
   type StreamUrlResponse,
@@ -71,6 +72,21 @@ export class TeamApi {
       throw new Error('The transcript history response was invalid.');
     }
     return detail.data;
+  }
+  async getTranscriptSegments(sessionId: string, loaded: SavedSegmentPage, signal: AbortSignal) {
+    const segments = [...loaded.items];
+    const seenCursors = new Set<string>();
+    let cursor = loaded.nextCursor;
+    while (cursor) {
+      signal.throwIfAborted();
+      if (seenCursors.has(cursor)) throw new Error('Repeated transcript cursor.');
+      seenCursors.add(cursor);
+      const page = await this.getSession(sessionId, cursor);
+      segments.push(...page.segments.items);
+      cursor = page.segments.nextCursor;
+    }
+    signal.throwIfAborted();
+    return segments;
   }
   async createSession(body: CreateSessionRequest, key: string) {
     const response = await this.request(

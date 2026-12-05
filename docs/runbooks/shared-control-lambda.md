@@ -32,6 +32,22 @@ Lambda supplies `AWS_REGION` and runtime credentials. The new entry point does n
 
 For History, add `GET /v1/sessions` and `GET /v1/sessions/{sessionId}` to the same Lambda integration and Cognito authorizer. Grant the API route-scoped Lambda invoke permission for both paths, allow `GET` in the frontend's CORS methods, and verify the Lambda execution role allows `dynamodb:Query` on Sessions and Segments. Deploy the AWS-mode frontend with the same control API stage URL.
 
+## Enable transcript rename
+
+The frontend sends `PATCH /v1/sessions/{sessionId}` with a JSON body containing `title`. The shared handler updates `title` and `updatedAt` on the existing owner-scoped Sessions item. The Sessions table keys, Segments table, and S3 export object keys stay the same.
+
+1. Confirm the shared Lambda serving the deployed API stage contains the rename handler. If needed, upload the reviewed bundle and update the integration's alias to the new version.
+2. In the control HTTP API, create `PATCH /v1/sessions/{sessionId}`. Attach the existing shared Lambda integration (payload version 2.0) and the same Cognito JWT authorizer as the session detail route. Verify the Lambda resource policy permits invocation for this method and path on the target stage. The Lambda execution role already needs `dynamodb:UpdateItem` on the Sessions table for the recording lifecycle. [HTTP API JWT authorizers](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html) · [Lambda integration permissions](https://docs.aws.amazon.com/lambda/latest/dg/services-apigateway.html)
+3. In the HTTP API's CORS configuration, add `PATCH` to the existing allowed methods. Keep the approved hosted origin and allowed headers, including `authorization` and `content-type`. Deploy the stage if auto-deploy is disabled. [HTTP API CORS](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html)
+4. From the hosted app, rename an owned test transcript. In DevTools, confirm the `OPTIONS` preflight advertises `PATCH` and the `PATCH` returns `200`. Refresh and confirm the new title appears in Recent sessions and Transcript Library. A second test account trying to rename that session should receive `404`.
+
+## Enable transcript summaries
+
+1. In Ohio, grant the shared Lambda role `bedrock:InvokeModel` for `arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-lite-v1:0`. Ensure the role can use the account's default Bedrock project as required by Converse. Keep Bedrock text invocation logging off for this deployment so prompts and summaries stay out of logs. [Nova Lite regions](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html) · [Converse IAM requirements](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) · [Model invocation logging](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html)
+2. Deploy the reviewed Lambda and set `SUMMARY_BEDROCK_MODEL_ID=amazon.nova-lite-v1:0`. The AWS SDK uses the Lambda's Region. Without the variable, the route returns `503`. Give the Lambda and API Gateway integration enough time for reading the transcript plus the 18-second inference deadline. Keep the client timeout above the API integration deadline.
+3. Add `POST /v1/sessions/{sessionId}/summary` to the existing HTTP API with the shared Lambda integration and Cognito JWT authorizer. Verify the Lambda invoke policy and deploy the stage if auto-deploy is off. Preserve the current allowed origins and `POST` CORS settings. Apply route throttling appropriate to the approved inference budget.
+4. With a short synthetic transcript and an approved test budget, send an authenticated empty-body POST after completing the recording. Confirm the response contains the summary and a second test account receives `404` for the same session. The backend uses DynamoDB finals and requires no table migration or S3 read permission.
+
 ## Verify the integrated backend
 
 Use a confirmed Cognito test account and its **access token** in the `Authorization: Bearer …` header. Use the stage invoke URL as the base. Keep credentials and signed URLs out of shell history, logs, and shared evidence.

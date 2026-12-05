@@ -18,20 +18,21 @@ flowchart TB
 
   subgraph Control["Authenticated control API"]
     G["API Gateway HTTP API<br/>Cognito JWT authorizer"]
-    L["Shared control Lambda<br/>Sessions, signing, finals, History"]
+    L["Shared control Lambda<br/>Sessions, signing, finals, History, summaries"]
     G --> L
   end
 
   B <-->|PCM and captions| M
   B <-->|PCM and speaker turns| S
-  B <-->|HTTPS · session, stream URL, finals, History| G
+  B <-->|HTTPS · recording, History, summary request and response| G
   L <-->|Session state, stream epochs, acknowledged finals| D[("DynamoDB<br/>Sessions and Segments")]
+  L <-->|Converse · completed transcript and summary| N["Amazon Bedrock · Nova Lite<br/>Ohio · us-east-2"]
   L -->|Text export on completion| P[("Private S3<br/>Completed text exports")]
   G -.->|Access logs and metrics| W["CloudWatch"]
   L -.->|Application logs and metrics| W
 ```
 
-Solid lines show application traffic. Dashed lines show observability. The browser sends PCM directly to Amazon Transcribe over WebSockets. The control Lambda authorizes each stream and returns a short-lived signed URL.
+Solid lines show implemented application paths. Dashed lines show observability. The browser sends PCM directly to Amazon Transcribe over WebSockets. The control Lambda authorizes each stream and returns a short-lived signed URL.
 
 ## Recording modes and speaker labels
 
@@ -50,6 +51,14 @@ The browser assigns meeting speaker numbers in transcript order from provider la
 4. Stop ends the provider streams and waits for final uploads. Completion assembles a private S3 text export. The export uses **Microphone** for local speech and numbered meeting speakers.
 5. Transcript Library reads the owned session and acknowledged finals from DynamoDB. Microphone headings use the current profile name at display time. Session rename and delete also use the owner-checked control API.
 
+## Transcript summaries
+
+1. The frontend calls `POST /v1/sessions/{sessionId}/summary` with the Cognito access token and an empty body.
+2. Lambda verifies ownership and completion, then assembles the acknowledged finals from DynamoDB.
+3. Lambda sends the transcript text to Amazon Bedrock Converse in Ohio and returns Nova Lite’s plain-text summary to the browser. The summary is generated on demand. The app does not store it or read the S3 export to generate it.
+
+The AWS setup is complete as reported by the team. The frontend button and live end-to-end verification remain pending. See the [summary API contract](API_CONTRACTS.md#transcript-summary).
+
 ## Trust and durability
 
 - Cognito stores the profile name. Transcript records store source and speaker metadata. The browser applies the profile name when rendering microphone captions.
@@ -58,4 +67,4 @@ The browser assigns meeting speaker numbers in transcript order from provider la
 - Raw audio, interim captions, transcript content, tokens, presigned URLs, and personal data stay out of routine logs and metric dimensions. Raw audio and interim captions stay out of transcript storage.
 - A reconnect keeps the same application session and issues a fresh stream epoch for each selected source. One-hour continuity and the combined hosted rollout remain release verification work.
 
-Recorded-file transcription, summarization, and shared rooms are deferred.
+Recorded-file transcription and shared rooms are deferred.

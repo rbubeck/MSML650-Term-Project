@@ -34,7 +34,7 @@ const final = {
   text: 'Synthetic final',
 };
 
-function fixture() {
+function fixture(summaryEnabled = true) {
   const items = new Map<string, Record<string, unknown>>();
   const key = (table: string, item: Record<string, unknown>) =>
     JSON.stringify(
@@ -254,6 +254,9 @@ function fixture() {
   const writeTranscript = vi.fn<TranscriptStore['write']>(async (_id, _text, canWrite) =>
     canWrite(),
   );
+  const summarize = vi.fn<(text: string) => Promise<string>>(
+    async () => 'Overview: The team discussed next steps.',
+  );
   const removeTranscript = vi.fn<TranscriptStore['remove']>(async () => {});
 
   const handler = createControlLambda({
@@ -263,6 +266,7 @@ function fixture() {
     signer: { sign },
     newId: () => id,
     transcripts: { write: writeTranscript, remove: removeTranscript },
+    ...(summaryEnabled ? { summarize } : {}),
   });
   function call(
     routeKey: string,
@@ -350,11 +354,87 @@ function fixture() {
     history,
     connectFrontend,
     removeTranscript,
+    summarize,
     items,
   };
 }
 
 describe('durable shared Lambda', () => {
+  it('summarizes only saved finals from an owned completed session', async () => {
+    const f = fixture();
+    const route = 'POST /v1/sessions/{sessionId}/summary';
+    await f.create();
+    expect((await f.call(route, undefined, null)).statusCode).toBe(409);
+    await f.call(signRoute);
+    await f.upload();
+    await f.call(completeRoute, {}, null);
+    expect((await f.call(route, undefined, null, 'other')).statusCode).toBe(404);
+    expect((await f.call(route, { text: 'Untrusted override' }, null)).statusCode).toBe(400);
+    expect(f.summarize).not.toHaveBeenCalled();
+
+    const response = await f.call(route, undefined, null);
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Cache-Control']).toBe('no-store');
+    expect(JSON.parse(response.body)).toEqual({
+      sessionId: id,
+      summary: 'Overview: The team discussed next steps.',
+    });
+    expect(f.summarize).toHaveBeenCalledExactlyOnceWith(final.text);
+  });
+
+  it('excludes empty transcripts and returns a safe error for model failure', async () => {
+    const route = 'POST /v1/sessions/{sessionId}/summary';
+    const empty = fixture();
+    await empty.create();
+    await empty.call(completeRoute, {}, null);
+    expect((await empty.call(route, undefined, null)).statusCode).toBe(409);
+    expect(empty.summarize).not.toHaveBeenCalled();
+
+    const f = fixture();
+    await f.create();
+    await f.call(signRoute);
+    await f.upload();
+    await f.call(completeRoute, {}, null);
+    f.summarize.mockRejectedValueOnce(new Error('Provider error with sensitive content'));
+    const failure = await f.call(route, undefined, null);
+    expect(failure.statusCode).toBe(503);
+    expect(failure.body).not.toContain('sensitive content');
+  });
+
+  it('enforces the summary input bound and discards results when a session is deleted', async () => {
+    const route = 'POST /v1/sessions/{sessionId}/summary';
+    const disabled = fixture(false);
+    expect((await disabled.call(route, undefined, null)).statusCode).toBe(503);
+
+    const large = fixture();
+    await large.create();
+    await large.call(signRoute);
+    for (let batch = 0; batch < 2; batch++) {
+      const finals = Array.from({ length: 25 }, (_, i) => ({
+        ...final,
+        resultId: `large-${batch}-${i}`,
+        text: 'x'.repeat(2000),
+      }));
+      expect((await large.upload(finals, `large-${batch}`)).statusCode).toBe(200);
+    }
+    await large.call(completeRoute, {}, null);
+    expect((await large.call(route, undefined, null)).statusCode).toBe(400);
+    expect(large.summarize).not.toHaveBeenCalled();
+
+    const f = fixture();
+    await f.create();
+    await f.call(signRoute);
+    await f.upload();
+    await f.call(completeRoute, {}, null);
+    f.summarize.mockImplementationOnce(async () => {
+      await f.call(deleteRoute, undefined, null);
+      return 'Summary from the deleted transcript.';
+    });
+    const result = await f.call(route, undefined, null);
+    expect(result.statusCode).toBe(404);
+    expect(result.body).not.toContain('Summary from the deleted transcript.');
+  });
+
   it('renames an owned session and rejects foreign, invalid and deleted sessions', async () => {
     const f = fixture();
     await f.create();

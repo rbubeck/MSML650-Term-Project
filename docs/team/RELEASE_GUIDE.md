@@ -2,6 +2,10 @@
 
 Updated December 2, 2026. Use this guide for current status, ownership, and release criteria. A user should be able to create and confirm their own account, sign in, transcribe live audio, save final text, sign out, then sign back in and reopen the transcript from History. Each account sees only its own transcripts.
 
+## Architecture
+
+[View the current CloudScribe architecture diagram](../../ARCHITECTURE.md#live-transcription-and-storage). It shows Amplify and Cognito, the separate microphone and meeting audio streams, and how accepted finals reach DynamoDB, Transcript Library, and private S3 exports.
+
 ## Current status
 
 | Area | What exists | What remains |
@@ -14,7 +18,7 @@ Updated December 2, 2026. Use this guide for current status, ownership, and rele
 
 ## What a saved transcript is
 
-A session is one logical recording. Reconnection creates a new stream epoch within that session. Amazon Transcribe returns several final results during a recording, and DynamoDB stores each as a separate segment. History must display one transcript per session by querying its acknowledged segments and ordering them by epoch, start time, and a stable tie-breaker. Support pagination so longer recordings can be reopened in full. The API derives ownership from the Cognito access token's `sub` and treats foreign resources the same as missing ones. Final text is client-uploaded content. Partial captions and raw audio stay out of storage.
+A session is one logical recording. Reconnection creates a new stream epoch within that session. DynamoDB stores each acknowledged Amazon Transcribe final as a separate segment. For new recordings, browser timing offsets align concurrent streams on one approximate recording timeline. Transcript Library pages through accepted finals and shows them as one transcript. Older recordings without timing offsets use stream epoch and provider start time. The API derives ownership from the Cognito access token's `sub` and treats foreign resources the same as missing ones. Final text is client-uploaded content. Partial captions and raw audio stay out of storage.
 
 **DynamoDB is the source of truth for ownership and History.** The backend includes an S3 exporter that writes an assembled text file on completion. Review [ADR-014](../adr/014-transcript-export.md) and verify the private bucket, retention, deletion, and failure behavior before releasing that path. The current completion handler requires export configuration. Keep buckets private and keep cloud identifiers, tokens, URLs, and transcript content out of Git and release evidence. See the [storage handoff](../aws-storage.md) and [ADR-011](../adr/011-phase-1-live-mvp.md).
 

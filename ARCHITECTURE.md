@@ -1,64 +1,61 @@
-# Architecture: Option A Phase 1 Live MVP
+# CloudScribe architecture
 
-This describes the target architecture. See the [release guide](docs/team/RELEASE_GUIDE.md) for implementation and deployment status.
+This diagram shows the implementation on the diarization branch. Deployment evidence and the remaining verification work are recorded in the [release guide](docs/team/RELEASE_GUIDE.md).
 
-## Integrated system
+## Live transcription and storage
 
 ```mermaid
-flowchart LR
-  U[User] --> B[Browser app]
-  B --> C[Cognito]
-  B <-->|WSS: PCM EventStream and results| T[Amazon Transcribe Streaming]
-  B -->|HTTPS + JWT| G[API Gateway HTTP API]
-  G --> L[Lambda control API]
-  L --> D[(DynamoDB sessions and final segments)]
-  L -->|Presign short-lived WSS URL| T
-  L --> W[CloudWatch privacy-safe events]
+flowchart TB
+  subgraph Client["Web app"]
+    H["Amplify Hosting"] --> B["CloudScribe browser"]
+    B <-->|Sign-in and profile name| C["Amazon Cognito"]
+  end
+
+  subgraph Streaming["Live audio"]
+    M["Transcribe stream · microphone<br/>Plain mono"]
+    S["Transcribe stream · meeting audio<br/>Mono with speaker diarization"]
+  end
+
+  subgraph Control["Authenticated control API"]
+    G["API Gateway HTTP API<br/>Cognito JWT authorizer"]
+    L["Shared control Lambda<br/>Sessions, signing, finals, History"]
+    G --> L
+  end
+
+  B <-->|PCM and captions| M
+  B <-->|PCM and speaker turns| S
+  B <-->|HTTPS · session, stream URL, finals, History| G
+  L <-->|Session state, stream epochs, acknowledged finals| D[("DynamoDB<br/>Sessions and Segments")]
+  L -->|Text export on completion| P[("Private S3<br/>Completed text exports")]
+  G -.->|Access logs and metrics| W["CloudWatch"]
+  L -.->|Application logs and metrics| W
 ```
 
-The live audio data plane is browser-to-Transcribe. The application control plane is browser-to-API Gateway/Lambda. No application backend proxies continuous audio.
+Solid lines show application traffic. Dashed lines show observability. The browser sends PCM directly to Amazon Transcribe over WebSockets. The control Lambda authorizes each stream and returns a short-lived signed URL.
 
-The shared control Lambda provides creation, signing, and final uploads against DynamoDB. Completion, transcript history, and deletion remain integration work.
+## Recording modes and speaker labels
 
-## Phase 1 flow
+| Mode | Streams | Transcript headings |
+| --- | --- | --- |
+| Microphone | One plain mono microphone stream | The current Cognito profile name, with **You** as the fallback |
+| Group meeting | One plain mono microphone stream and one mono stream for shared audio | Profile name for the microphone. **Speaker 1**, **Speaker 2**, and so on for attributed meeting audio. **Meeting audio** is the fallback. |
 
-1. Cognito authenticates the user.
-2. `POST /v1/sessions` creates an owned `CREATED` application session.
-3. `POST /v1/sessions/{id}/stream-url` verifies ownership/state and returns a non-cacheable, short-lived Transcribe URL plus the authorized stream epoch and PCM parameters.
-4. The browser captures microphone audio, converts it to mono 16 kHz signed 16-bit little-endian PCM, and gives 100 ms chunks to `packages/stream-client`.
-5. The stream client encodes Amazon EventStream audio frames, handles bounded buffering, and decodes partial/final transcript or exception events.
-6. The UI displays partials ephemerally. It submits finals to the authenticated segments endpoint with stable result identity and idempotency data.
-7. The UI marks a final saved only after the API conditionally writes and acknowledges it in DynamoDB.
-8. Stop ends the provider stream, waits for observed final uploads to settle, and calls `complete`.
-9. History reads the same acknowledged finals. Delete denies future reads and removes Phase 1 records.
+The browser assigns meeting speaker numbers in transcript order from provider labels. Each connection has its own stream epoch. Reconnect issues a new epoch and allocates new meeting speaker numbers for that connection. The browser aligns the streams approximately using the first PCM chunk from each stream and the provider’s relative timestamps. Both modes use one logical application session.
 
-## One-hour logical session
+## Saving and reopening
 
-Phase 1 targets at least one hour of live use. The application session survives provider reconnects:
-
-```text
-application session
-  ├── stream epoch 1
-  ├── stream epoch 2 after reconnect
-  └── one ordered set of acknowledged final segments
-```
-
-A reconnect requests a fresh URL and increments the epoch under API control. Lost microphone audio and unacknowledged browser-only finals are not promised recoverable. The browser must surface interruption rather than silently claim continuity.
+1. The browser creates an owned session and requests a signed URL for each selected audio input. Group meeting requests diarization for the shared audio connection automatically.
+2. Transcribe sends partial and final results to the browser. The browser displays partials immediately and submits finals with their stream epoch, result ID, audio source, timing, and any speaker turns.
+3. Lambda derives the owner from the validated Cognito token. It checks ownership and session state, writes the finals idempotently, and returns the acknowledgment that drives the UI’s **Saved** state.
+4. Stop ends the provider streams and waits for final uploads. Completion assembles a private S3 text export. The export uses **Microphone** for local speech and numbered meeting speakers.
+5. Transcript Library reads the owned session and acknowledged finals from DynamoDB. Microphone headings use the current profile name at display time. Session rename and delete also use the owner-checked control API.
 
 ## Trust and durability
 
-- API Gateway validates the Cognito token; Lambda derives the owner from validated claims and checks DynamoDB ownership.
-- Lambda signs with runtime IAM credentials. The browser never receives a secret access key or derived signing key.
-- The URL is a replayable bearer capability until expiry, not a one-time ticket. The initial proposed expiry is 60 seconds and must be verified.
-- URL expiry limits connection start, not an already established stream. Stop behavior, abnormal usage, and provider limits remain separate concerns.
-- Transcribe results reach the browser. Saved live text is untrusted `client-uploaded` content.
-- Partials are not durable. Only API-acknowledged finals appear in history.
-- Raw audio, transcript text, JWTs, signed URLs, and personal data never enter routine logs or metric dimensions.
+- Cognito stores the profile name. Transcript records store source and speaker metadata. The browser applies the profile name when rendering microphone captions.
+- Signed URLs are sensitive bearer capabilities. The Lambda signs them with its runtime IAM role. URL expiry governs when the WebSocket can open.
+- The API treats final text and attribution received from the browser as client-uploaded content. DynamoDB is the source of truth for History. S3 holds a completion export.
+- Raw audio, interim captions, transcript content, tokens, presigned URLs, and personal data stay out of routine logs and metric dimensions. Raw audio and interim captions stay out of transcript storage.
+- A reconnect keeps the same application session and issues a fresh stream epoch for each selected source. One-hour continuity and the combined hosted rollout remain release verification work.
 
-## Phase 1 storage
-
-DynamoDB is authoritative for owner, session state/version, current stream epoch, and acknowledged final segments. Phase 1 does not require S3 exports or raw-audio storage.
-
-## Deferred architecture
-
-Recorded-file transcription will require a separate upload/batch path; summarization and other derived artifacts will consume saved transcripts. Neither is part of the Phase 1 runtime or contracts. S3 exports, advanced retention/backups, production environments, and production-scale admission are also deferred.
+Recorded-file transcription, summarization, and shared rooms are deferred.

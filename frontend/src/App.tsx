@@ -29,11 +29,9 @@ import {
   FileAudio,
   FileText,
   HardDrive,
-  LayoutDashboard,
   LockKeyhole,
   LogOut,
   Mic,
-  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Pause,
@@ -68,11 +66,21 @@ import { exportDemoTranscript, MockSessionStore } from './services/mockSessions'
 import { TeamApi } from './services/teamApi';
 import { LiveSession } from './services/liveSession';
 
-const icons = { studio: LayoutDashboard, live: Radio, history: BookOpen, settings: Settings2 };
-type Page = keyof typeof icons;
+type Page = 'studio' | 'live' | 'history' | 'settings';
 
 function makeDemoAccount(): AccountView {
   return { label: 'Demo researcher', mode: 'demo' };
+}
+
+function cloudSessionTitle(item: SessionPage['items'][number]): string {
+  return item.title === 'Untitled session'
+    ? `Recording · ${new Date(item.createdAt).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })}`
+    : item.title;
 }
 
 function friendlyDate(date: string): string {
@@ -441,6 +449,73 @@ function EmptyTranscript() {
   );
 }
 
+// Visual confirmation only: this component mounts after a successful save.
+function SavedRecordingFlight() {
+  const note = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = note.current;
+    const origin = document.querySelector('.saved-recording-status');
+    const target = document.querySelector('.main-nav button[title="Transcript library"]');
+    if (
+      !element ||
+      !origin ||
+      !target ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      typeof element.animate !== 'function'
+    )
+      return;
+    const from = origin.getBoundingClientRect();
+    const to = target.getBoundingClientRect();
+    if (!from.width || !from.height || !to.width || !to.height) return;
+    const x = from.left + from.width / 2;
+    const y = from.top + from.height / 2;
+    const dx = to.left + to.width / 2 - x;
+    const dy = to.top + to.height / 2 - y;
+    element.style.left = `${x}px`;
+    element.style.top = `${y}px`;
+    let pulse: Animation | undefined;
+    const flight = element.animate(
+      [
+        { transform: 'translate(-50%, -50%) scale(0.7)', opacity: 0, offset: 0 },
+        { transform: 'translate(-50%, -50%) scale(1.1)', opacity: 1, offset: 0.14 },
+        {
+          transform: `translate(calc(-50% + ${dx * 0.55}px), calc(-50% + ${dy * 0.55 - 42}px)) rotate(-12deg) scale(1)`,
+          opacity: 1,
+          offset: 0.58,
+        },
+        {
+          transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.35)`,
+          opacity: 0,
+          offset: 1,
+        },
+      ],
+      { duration: 900, easing: 'cubic-bezier(0.22, 0.75, 0.25, 1)', fill: 'both' },
+    );
+    flight.onfinish = () => {
+      if (typeof target.animate === 'function') {
+        pulse = target.animate(
+          [
+            { boxShadow: 'inset 0 0 0 0 rgba(45, 175, 110, 0)' },
+            { boxShadow: 'inset 0 0 0 2px rgba(45, 175, 110, 0.9)' },
+            { boxShadow: 'inset 0 0 0 0 rgba(45, 175, 110, 0)' },
+          ],
+          { duration: 650, easing: 'ease-out' },
+        );
+      }
+    };
+    return () => {
+      flight.onfinish = null;
+      flight.cancel();
+      pulse?.cancel();
+    };
+  }, []);
+  return (
+    <span ref={note} className="saved-recording-flight" aria-hidden="true">
+      📝
+    </span>
+  );
+}
+
 export function App() {
   const [account, setAccount] = useState<AccountView | null>(null);
   const [showNameOnboarding, setShowNameOnboarding] = useState(false);
@@ -449,10 +524,12 @@ export function App() {
   const [sidebarExpanded, setSidebarExpanded] = useState(
     () => !window.matchMedia('(max-width: 760px)').matches,
   );
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [query, setQuery] = useState('');
   const storeRef = useRef(new MockSessionStore());
   const [version, setVersion] = useState(0);
   const [selectedId, setSelectedId] = useState('');
+  const [savedRecordingId, setSavedRecordingId] = useState('');
   const [cloudSessions, setCloudSessions] = useState<SessionPage['items']>([]);
   const [cloudHistoryStatus, setCloudHistoryStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading',
@@ -506,17 +583,29 @@ export function App() {
     if (config.mode !== 'aws' || !account) return;
     let current = true;
     const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
-    void api.listSessions().then(
-      (result) => {
-        if (!current) return;
-        setCloudSessions(result.items);
-        setCloudHistoryStatus('ready');
-      },
-      () => {
-        if (!current) return;
-        setCloudHistoryStatus('error');
-      },
-    );
+    // Load all pages: the sidebar is now the only recordings list.
+    async function loadLibrary() {
+      const items = new Map<string, SessionPage['items'][number]>();
+      const seenCursors = new Set<string>();
+      let cursor: string | undefined;
+      try {
+        do {
+          const result = await api.listSessions(cursor);
+          if (!current) return;
+          for (const item of result.items) items.set(item.sessionId, item);
+          setCloudSessions([...items.values()]);
+          cursor = result.nextCursor;
+          if (cursor) {
+            if (seenCursors.has(cursor)) throw new Error('Repeated session cursor.');
+            seenCursors.add(cursor);
+          }
+          setCloudHistoryStatus(cursor ? 'loading' : 'ready');
+        } while (cursor && current);
+      } catch {
+        if (current) setCloudHistoryStatus('error');
+      }
+    }
+    void loadLibrary();
     return () => {
       current = false;
     };
@@ -550,11 +639,11 @@ export function App() {
       setToast('Finalize the active transcript before leaving this session.');
       return;
     }
-    if (nextPage === 'history') {
-      setSelectedId(config.mode === 'aws' ? '' : (sessions[0]?.id ?? ''));
-    }
+    if (nextPage === 'history') setLibraryOpen(true);
+    else setLibraryOpen(false);
     if (nextPage === 'live' && page !== 'live' && !cloudSessionRef.current && !micRef.current) {
       setSelectedId('');
+      setSavedRecordingId('');
       setLiveDemoCaptions([]);
       setMicError('');
       setMicStatus('idle');
@@ -565,13 +654,29 @@ export function App() {
     if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
   }
 
+  function toggleLibrary() {
+    if (!sidebarExpanded) {
+      setSidebarExpanded(true);
+      setLibraryOpen(true);
+      return;
+    }
+    setLibraryOpen((open) => !open);
+  }
+
+  function openLibrary() {
+    setSidebarExpanded(true);
+    setLibraryOpen(true);
+  }
+
   function selectSession(id: string) {
     if (micStatus === 'requesting' || micRef.current || cloudSessionRef.current?.hasUnsavedFinals) {
       setToast('Finalize the active transcript before opening another session.');
       return;
     }
+    setSavedRecordingId('');
     setSelectedId(id);
     setPage('history');
+    setLibraryOpen(true);
     setLiveDemoCaptions([]);
     setRenaming(false);
     if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
@@ -587,6 +692,7 @@ export function App() {
       setToast('Finalize the active transcript before creating another session.');
       return;
     }
+    setSavedRecordingId('');
     for (const timer of timersRef.current) clearTimeout(timer);
     timersRef.current = [];
     if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
@@ -617,6 +723,10 @@ export function App() {
     } else {
       setCloudSessions((items) => items.filter((item) => item.sessionId !== change.id));
       if (selectedId === change.id) setSelectedId('');
+      if (savedRecordingId === change.id) {
+        setSavedRecordingId('');
+        setLiveDemoCaptions([]);
+      }
       setToast('Transcript deleted.');
     }
     refresh();
@@ -643,7 +753,7 @@ export function App() {
   }
 
   async function toggleMicrophone(groupMeeting?: boolean) {
-    if (micStatus === 'requesting') return;
+    if (savedRecordingId || micStatus === 'requesting') return;
     if (micStatus === 'recording') {
       setMicStatus('requesting');
       const active = micRef.current;
@@ -879,10 +989,12 @@ export function App() {
           await api.completeSession(liveSession.createdSessionId, {});
           cloudSessionRef.current = null;
           setSelectedId(liveSession.createdSessionId);
-          setLiveDemoCaptions([]);
-          setToast('Transcript saved.');
+          setLiveDemoCaptions((current) =>
+            current.filter((caption) => caption.phase === 'save-acknowledged'),
+          );
+          setSavedRecordingId(liveSession.createdSessionId);
+          setToast('');
           refresh();
-          setPage('history');
         } catch {
           setMicError('Recording stopped. Retry Finish to complete the transcript export.');
         }
@@ -893,19 +1005,31 @@ export function App() {
     try {
       await active?.stop();
       if (micRef.current === active) micRef.current = null;
+      for (const timer of timersRef.current) clearTimeout(timer);
+      timersRef.current = [];
       if (storeRef.current.get(selectedId)) {
         for (const caption of liveDemoCaptions.filter(
           (entry) => entry.phase === 'final-observed' || entry.phase === 'save-acknowledged',
         )) {
           storeRef.current.saveCaption(selectedId, { ...caption, phase: 'save-acknowledged' });
         }
+        setLiveDemoCaptions((current) =>
+          current
+            .filter(
+              (caption) =>
+                caption.phase === 'final-observed' || caption.phase === 'save-acknowledged',
+            )
+            .map((caption) => ({ ...caption, phase: 'save-acknowledged' })),
+        );
+        setSavedRecordingId(selectedId);
+        setToast('');
         refresh();
+      } else {
+        setToast('Recording stopped.');
       }
       setMicStatus('idle');
       setMicInputLevel(0);
       setSystemInputLevel(0);
-      setToast('Session finalized and closed.');
-      setPage('history');
     } catch (error) {
       if (micRef.current === active) micRef.current = null;
       setMicStatus('paused');
@@ -991,7 +1115,10 @@ export function App() {
     cloudSessionRef.current = null;
     cloudStopped.current = false;
     setSelectedId('');
+    setSavedRecordingId('');
     setCloudSessions([]);
+    setLibraryOpen(false);
+    setQuery('');
     setCloudHistoryStatus('loading');
     setPage('live');
     for (const timer of timersRef.current) clearTimeout(timer);
@@ -1055,6 +1182,7 @@ export function App() {
 
   const selectedDisplay = liveDemoCaptions;
   const hasActiveWorkspace =
+    Boolean(savedRecordingId) ||
     micStatus === 'requesting' ||
     micStatus === 'recording' ||
     micStatus === 'paused' ||
@@ -1090,103 +1218,138 @@ export function App() {
             <Plus size={18} /> <span className="sidebar-copy new-button-label">New session</span>
           </button>
         </div>
-        <nav className="main-nav" aria-label="Workspace sections">
-          {(['live', 'history', 'settings'] as const).map((name) => {
-            const Icon = icons[name];
-            return (
-              <button
-                key={name}
-                onClick={() => navigateTo(name)}
-                className={`nav-link ${page === name ? 'active' : ''}`}
-                aria-current={page === name ? 'page' : undefined}
-                title={
-                  name === 'live'
-                    ? 'Record'
-                    : name === 'history'
-                      ? 'Transcript library'
-                      : 'Settings'
-                }
+        <nav className="main-nav library-nav" aria-label="Workspace sections">
+          <button
+            type="button"
+            onClick={() => navigateTo('live')}
+            className={`nav-link ${page === 'live' ? 'active' : ''}`}
+            aria-current={page === 'live' ? 'page' : undefined}
+            title="Record"
+          >
+            <Radio size={18} />
+            <span className="sidebar-copy">Record</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleLibrary}
+            className={`nav-link library-nav-toggle ${page === 'history' ? 'active' : ''}`}
+            aria-expanded={sidebarExpanded && libraryOpen}
+            aria-controls="recording-library-dropdown"
+            title="Transcript library"
+          >
+            <BookOpen size={18} />
+            <span className="sidebar-copy">Transcript library</span>
+            <ChevronDown
+              size={15}
+              aria-hidden="true"
+              className={`sidebar-copy library-chevron ${libraryOpen ? 'is-open' : ''}`}
+            />
+          </button>
+          {sidebarExpanded && libraryOpen && (
+            <div id="recording-library-dropdown" className="library-dropdown">
+              <div className="library-dropdown-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  aria-label="Search recording sessions"
+                  placeholder="Search recordings…"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <div
+                className="sidebar-session-list library-dropdown-list"
+                aria-label="Recording sessions"
               >
-                <Icon size={18} />
-                <span className="sidebar-copy">
-                  {name === 'live'
-                    ? 'Record'
-                    : name === 'history'
-                      ? 'Transcript library'
-                      : 'Settings'}
-                </span>
-              </button>
-            );
-          })}
+                {config.mode === 'aws' ? (
+                  <>
+                    {cloudSessions
+                      .filter((item) =>
+                        cloudSessionTitle(item).toLowerCase().includes(query.trim().toLowerCase()),
+                      )
+                      .map((item) => (
+                        <SessionActions
+                          key={item.sessionId}
+                          session={item}
+                          onChanged={cloudSessionChanged}
+                          onMessage={setToast}
+                          disabled={
+                            micStatus === 'requesting' ||
+                            Boolean(micRef.current || cloudSessionRef.current?.createdSessionId)
+                          }
+                        >
+                          <button
+                            type="button"
+                            className={`sidebar-session ${page === 'history' && selectedId === item.sessionId ? 'selected' : ''}`}
+                            aria-current={
+                              page === 'history' && selectedId === item.sessionId
+                                ? 'page'
+                                : undefined
+                            }
+                            onClick={() => selectSession(item.sessionId)}
+                            title={cloudSessionTitle(item)}
+                          >
+                            <FileText size={15} />
+                            <span>{cloudSessionTitle(item)}</span>
+                          </button>
+                        </SessionActions>
+                      ))}
+                    {cloudHistoryStatus === 'loading' && (
+                      <p className="sidebar-hint" role="status">
+                        Loading sessions…
+                      </p>
+                    )}
+                    {cloudHistoryStatus === 'error' && (
+                      <button type="button" className="sidebar-session" onClick={refresh}>
+                        Retry history
+                      </button>
+                    )}
+                    {cloudHistoryStatus === 'ready' && cloudSessions.length === 0 && (
+                      <p className="sidebar-hint">Your saved sessions will appear here.</p>
+                    )}
+                    {cloudHistoryStatus === 'ready' &&
+                      cloudSessions.length > 0 &&
+                      !cloudSessions.some((item) =>
+                        cloudSessionTitle(item).toLowerCase().includes(query.trim().toLowerCase()),
+                      ) && <p className="sidebar-hint">No matching recordings.</p>}
+                  </>
+                ) : (
+                  <>
+                    {filtered.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={`sidebar-session ${page === 'history' && selectedId === item.id ? 'selected' : ''}`}
+                        aria-current={
+                          page === 'history' && selectedId === item.id ? 'page' : undefined
+                        }
+                        onClick={() => selectSession(item.id)}
+                        title={item.title}
+                      >
+                        <FileText size={15} />
+                        <span>{item.title}</span>
+                      </button>
+                    ))}
+                    {filtered.length === 0 && (
+                      <p className="sidebar-hint">
+                        {sessions.length ? 'No matching recordings.' : 'No saved recordings yet.'}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => navigateTo('settings')}
+            className={`nav-link ${page === 'settings' ? 'active' : ''}`}
+            aria-current={page === 'settings' ? 'page' : undefined}
+            title="Settings"
+          >
+            <Settings2 size={18} />
+            <span className="sidebar-copy">Settings</span>
+          </button>
         </nav>
-        {config.mode === 'aws' && (
-          <div className="sidebar-section sidebar-copy">
-            <div className="sidebar-section-heading">
-              <span>Recent sessions</span>
-            </div>
-            <div className="sidebar-session-list">
-              {cloudSessions.slice(0, 12).map((item) => (
-                <SessionActions
-                  key={item.sessionId}
-                  session={item}
-                  onChanged={cloudSessionChanged}
-                  onMessage={setToast}
-                  disabled={
-                    micStatus === 'requesting' ||
-                    Boolean(micRef.current || cloudSessionRef.current?.createdSessionId)
-                  }
-                >
-                  <button
-                    type="button"
-                    className={`sidebar-session ${page === 'history' && selectedId === item.sessionId ? 'selected' : ''}`}
-                    onClick={() => selectSession(item.sessionId)}
-                    title={item.title}
-                  >
-                    <FileText size={15} />
-                    <span>
-                      {item.title === 'Untitled session'
-                        ? `Recording · ${new Date(item.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-                        : item.title}
-                    </span>
-                  </button>
-                </SessionActions>
-              ))}
-              {cloudHistoryStatus === 'loading' && (
-                <p className="sidebar-hint" role="status">
-                  Loading sessions…
-                </p>
-              )}
-              {cloudHistoryStatus === 'error' && (
-                <button className="sidebar-session" onClick={refresh}>
-                  Retry history
-                </button>
-              )}
-              {cloudHistoryStatus === 'ready' && cloudSessions.length === 0 && (
-                <p className="sidebar-hint">Your saved sessions will appear here.</p>
-              )}
-            </div>
-          </div>
-        )}
-        {sessions.length > 0 && (
-          <div className="sidebar-section sidebar-copy">
-            <div className="sidebar-section-heading">
-              <span>Recent sessions</span>
-              <MoreHorizontal size={16} />
-            </div>
-            <div className="sidebar-session-list">
-              {sessions.slice(0, 8).map((item) => (
-                <button
-                  key={item.id}
-                  className={`sidebar-session ${selectedId === item.id ? 'selected' : ''}`}
-                  onClick={() => selectSession(item.id)}
-                >
-                  <FileText size={15} />
-                  <span>{item.title}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
         <div className="sidebar-bottom">
           <div className="connection-status">
             <span className={`status-dot ${config.mode === 'aws' ? 'pending' : ''}`} />
@@ -1423,19 +1586,21 @@ export function App() {
                   <header className="recording-header">
                     <div className="live-workspace-status">
                       <span
-                        className={`status-dot ${micStatus === 'recording' ? 'recording' : micStatus === 'paused' ? 'paused' : 'pending'}`}
+                        className={`status-dot ${savedRecordingId ? 'saved' : micStatus === 'recording' ? 'recording' : micStatus === 'paused' ? 'paused' : 'pending'}`}
                       />
                       <div>
                         <strong>
-                          {micStatus === 'recording'
-                            ? 'Recording'
-                            : micStatus === 'paused'
-                              ? 'Paused'
-                              : micStatus === 'requesting'
-                                ? 'Connecting…'
-                                : micStatus === 'error'
-                                  ? 'Capture interrupted'
-                                  : 'Session'}
+                          {savedRecordingId
+                            ? 'Recording saved'
+                            : micStatus === 'recording'
+                              ? 'Recording'
+                              : micStatus === 'paused'
+                                ? 'Paused'
+                                : micStatus === 'requesting'
+                                  ? 'Connecting…'
+                                  : micStatus === 'error'
+                                    ? 'Capture interrupted'
+                                    : 'Session'}
                         </strong>
                         <span>
                           {audioFormatLabel(
@@ -1475,73 +1640,107 @@ export function App() {
                       simulated={config.mode === 'mock'}
                     />
                   </div>
-                  <footer className="recording-dock">
-                    <div className="recording-dock-copy">
-                      <span>{useSystemAudio ? 'Group meeting' : 'Microphone'}</span>
-                      <small>
-                        {config.mode === 'aws'
-                          ? 'Final text is saved as it arrives.'
-                          : 'Demo · Finish saves locally.'}
-                      </small>
-                    </div>
-                    <div className="live-session-actions">
-                      {(micStatus === 'recording' ||
-                        micStatus === 'paused' ||
-                        (micStatus === 'error' &&
-                          (cloudSessionRef.current || liveDemoCaptions.length > 0)) ||
-                        (config.mode === 'mock' &&
-                          micStatus === 'idle' &&
-                          liveDemoCaptions.length > 0)) &&
-                        !awaitingFinish && (
-                          <button className="secondary" onClick={() => void finishSession()}>
-                            <Square size={15} /> {config.mode === 'aws' ? 'Stop' : 'Finish'}
-                          </button>
-                        )}
-                      {!awaitingFinish && (
+                  {savedRecordingId ? (
+                    <footer className="recording-dock saved-recording-dock">
+                      <div className="saved-recording-status" role="status">
+                        <span className="saved-recording-icon">
+                          <CheckCheck size={19} aria-hidden="true" />
+                        </span>
+                        <div>
+                          <strong>Saved to Transcript library</strong>
+                          <small>
+                            {config.mode === 'aws'
+                              ? 'Your recording is ready to revisit.'
+                              : 'Saved in this local demo.'}
+                          </small>
+                        </div>
+                      </div>
+                      <div className="live-session-actions">
                         <button
-                          className="primary"
-                          disabled={micStatus === 'requesting'}
-                          onClick={() => void toggleMicrophone()}
+                          type="button"
+                          className="secondary"
+                          onClick={() => selectSession(savedRecordingId)}
                         >
-                          {micStatus === 'recording' ? (
-                            <>
-                              <Pause size={16} /> Pause
-                            </>
-                          ) : (
-                            <>
-                              <Mic size={16} />{' '}
-                              {micStatus === 'requesting'
-                                ? 'Working…'
-                                : micStatus === 'paused'
-                                  ? 'Resume'
-                                  : micStatus === 'idle'
-                                    ? 'Start capture'
-                                    : 'Reconnect'}
-                            </>
-                          )}
+                          <BookOpen size={16} /> Open recording
                         </button>
-                      )}
-                      {config.mode === 'aws' &&
-                        liveDemoCaptions.some(({ phase }) => phase === 'save-failed') && (
+                        <button type="button" className="primary" onClick={newSession}>
+                          <Plus size={16} /> New session
+                        </button>
+                      </div>
+                      <SavedRecordingFlight key={savedRecordingId} />
+                    </footer>
+                  ) : (
+                    <footer className="recording-dock">
+                      <div className="recording-dock-copy">
+                        <span>{useSystemAudio ? 'Group meeting' : 'Microphone'}</span>
+                        <small>
+                          {config.mode === 'aws'
+                            ? 'Final text is saved as it arrives.'
+                            : 'Demo · Finish saves locally.'}
+                        </small>
+                      </div>
+                      <div className="live-session-actions">
+                        {(micStatus === 'recording' ||
+                          micStatus === 'paused' ||
+                          (micStatus === 'error' &&
+                            (cloudSessionRef.current || liveDemoCaptions.length > 0)) ||
+                          (config.mode === 'mock' &&
+                            micStatus === 'idle' &&
+                            liveDemoCaptions.length > 0)) &&
+                          !awaitingFinish && (
+                            <button className="secondary" onClick={() => void finishSession()}>
+                              <Square size={15} /> {config.mode === 'aws' ? 'Stop' : 'Finish'}
+                            </button>
+                          )}
+                        {!awaitingFinish && (
                           <button
-                            className="secondary small"
-                            onClick={() => {
-                              setMicError('');
-                              cloudSessionRef.current?.retryFailed();
-                            }}
+                            className="primary"
+                            disabled={micStatus === 'requesting'}
+                            onClick={() => void toggleMicrophone()}
                           >
-                            Retry unsaved finals
+                            {micStatus === 'recording' ? (
+                              <>
+                                <Pause size={16} /> Pause
+                              </>
+                            ) : (
+                              <>
+                                <Mic size={16} />{' '}
+                                {micStatus === 'requesting'
+                                  ? 'Working…'
+                                  : micStatus === 'paused'
+                                    ? 'Resume'
+                                    : micStatus === 'idle'
+                                      ? 'Start capture'
+                                      : 'Reconnect'}
+                              </>
+                            )}
                           </button>
                         )}
-                      {awaitingFinish &&
-                        !cloudSessionRef.current?.hasUnsavedFinals &&
-                        micStatus !== 'requesting' && (
-                          <button className="secondary small" onClick={() => void finishSession()}>
-                            Retry Finish
-                          </button>
-                        )}
-                    </div>
-                  </footer>
+                        {config.mode === 'aws' &&
+                          liveDemoCaptions.some(({ phase }) => phase === 'save-failed') && (
+                            <button
+                              className="secondary small"
+                              onClick={() => {
+                                setMicError('');
+                                cloudSessionRef.current?.retryFailed();
+                              }}
+                            >
+                              Retry unsaved finals
+                            </button>
+                          )}
+                        {awaitingFinish &&
+                          !cloudSessionRef.current?.hasUnsavedFinals &&
+                          micStatus !== 'requesting' && (
+                            <button
+                              className="secondary small"
+                              onClick={() => void finishSession()}
+                            >
+                              Retry Finish
+                            </button>
+                          )}
+                      </div>
+                    </footer>
+                  )}
                   {useSystemAudio && micStatus === 'requesting' && (
                     <p className="recording-hint">
                       {audioSourceExplanation(
@@ -1560,57 +1759,13 @@ export function App() {
             <CloudHistory
               key={`${account.label}:${selectedId}:${version}`}
               initialSessionId={selectedId}
+              onOpenLibrary={openLibrary}
               displayName={account.displayName}
-              onChanged={cloudSessionChanged}
-              onMessage={setToast}
-              onSelect={selectSession}
             />
           )}
           {page === 'history' && config.mode === 'mock' && (
             <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow accent">YOUR LIBRARY</div>
-                  <h1>Transcript history</h1>
-                  <p>Organized conversations with explicit saved-result visibility.</p>
-                </div>
-                <span className="pill">
-                  <FileText size={15} />
-                  {sessions.length} demo sessions
-                </span>
-              </div>
-              <div className="history-layout">
-                <div className="panel history-list">
-                  <div className="library-search">
-                    <Search size={17} />
-                    <input
-                      aria-label="Search session titles"
-                      placeholder="Search sessions…"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                    />
-                  </div>
-                  <div className="history-items">
-                    {filtered.map((entry) => (
-                      <button
-                        className={`history-item ${selectedId === entry.id ? 'active' : ''}`}
-                        key={entry.id}
-                        onClick={() => selectSession(entry.id)}
-                      >
-                        <span className="history-icon">
-                          <FileText size={19} />
-                        </span>
-                        <span className="history-label">
-                          <strong>{entry.title}</strong>
-                          <small>
-                            {friendlyDate(entry.createdAt)} · {entry.language}
-                          </small>
-                        </span>
-                      </button>
-                    ))}
-                    {filtered.length === 0 && <p className="padded-muted">No matching sessions.</p>}
-                  </div>
-                </div>
+              <div className="history-layout library-reader-only">
                 <div className="panel history-detail">
                   {session ? (
                     <>
@@ -1701,7 +1856,12 @@ export function App() {
                       </div>
                     </>
                   ) : (
-                    <EmptyTranscript />
+                    <div className="library-empty">
+                      <p>Select a recording from Transcript library.</p>
+                      <button type="button" className="secondary small" onClick={openLibrary}>
+                        Open recordings
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

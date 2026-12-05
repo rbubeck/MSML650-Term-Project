@@ -91,6 +91,17 @@ With transcript export enabled, completion returns the same session response aft
 
 Delete hides the session immediately and returns `204` after the transcript file and session records are removed. If cleanup fails, the owner can retry the same DELETE. Later DELETEs after successful cleanup return `404`. An unexpired create key for the deleted session returns `409` until its original expiry.
 
+## Transcript summary
+
+`POST /v1/sessions/{sessionId}/summary` uses the same Cognito access token as History. Send an empty request body. The API reads acknowledged finals for the owned completed session and returns `200` with `{ "sessionId": "...", "summary": "..." }`. The summary is plain text and the response uses `Cache-Control: no-store`. No idempotency header is required. Each accepted request generates a new summary.
+
+- `400` for a body, an invalid ID, or a transcript above 96 KiB after formatting.
+- `401` for missing or invalid authentication and `404` for a missing, deleted, or foreign session.
+- `409` for a recording in progress or a completed transcript with no saved speech.
+- `503` when summarization is disabled or inference fails. The UI should allow a manual retry.
+
+Keep the Summarize button disabled for that recording while a request is in flight. Use a request deadline that can accommodate the configured API integration time and display the result as text.
+
 ## Deferred contracts
 
 There are no Phase 1 routes for recorded files, S3 exports, summaries, action items, translations, raw audio, shared sessions, or arbitrary user-profile data. Adding them requires a later ADR and contract update.

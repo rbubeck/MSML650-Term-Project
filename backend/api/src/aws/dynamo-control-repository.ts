@@ -320,8 +320,11 @@ export class DynamoControlRepository implements ControlRepository {
 
   async readCompletedTranscript(ownerId: string, id: string) {
     const session = await this.owned(ownerId, id);
-    if (session?.state !== 'COMPLETED') return missing;
+    if (!session) return missing;
+    if (session.state !== 'COMPLETED') return conflict;
     const finals = await this.readFinals(id);
+    // A delete can hide the session while its final segments are being read.
+    if (!(await this.canExportTranscript(ownerId, id))) return missing;
     return ok(formatTranscriptExport(finals));
   }
 

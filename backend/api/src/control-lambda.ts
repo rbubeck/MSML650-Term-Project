@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -24,6 +25,11 @@ import {
   type SessionPage,
   type UploadSegmentsResponse,
 } from '@live-transcription/contracts';
+import {
+  createBedrockTranscriptSummarizer,
+  type TranscriptSummarizer,
+} from './aws/bedrock-transcript-summarizer.js';
+import { createSummaryHandler, SUMMARIZE_ROUTE } from './routes/summary.js';
 import { createTranscribeUrlSigner, lambdaRuntimeCredentials } from './aws/transcribe-signer.js';
 import { DynamoControlRepository } from './aws/dynamo-control-repository.js';
 import { createS3TranscriptStore, type TranscriptStore } from './aws/s3-transcript-store.js';
@@ -67,7 +73,7 @@ export interface ControlRepository extends SessionRepository {
   readCompletedTranscript(
     ownerId: string,
     sessionId: string,
-  ): Promise<{ status: 'OK'; value: string } | { status: 'NOT_FOUND' }>;
+  ): Promise<{ status: 'OK'; value: string } | Failure>;
   markTranscriptExported(ownerId: string, sessionId: string): Promise<void>;
   canExportTranscript(ownerId: string, sessionId: string): Promise<boolean>;
   renameSession(
@@ -110,9 +116,11 @@ export function createControlLambda(
     repository: ControlRepository;
     newId?: () => string;
     transcripts?: TranscriptStore;
+    summarize?: TranscriptSummarizer;
   },
 ) {
   const { repository, config, clock, newId = randomUUID, transcripts } = options;
+  const summary = createSummaryHandler(repository, options.summarize);
   const streamUrl = createStreamUrlHandler({
     ...options,
     recordIssuance: (ownerId, sessionId, epoch) =>
@@ -128,13 +136,15 @@ export function createControlLambda(
       event.routeKey !== DELETE &&
       event.routeKey !== RENAME &&
       event.routeKey !== LIST &&
-      event.routeKey !== GET
+      event.routeKey !== GET &&
+      event.routeKey !== SUMMARIZE_ROUTE
     ) {
       return errorResponse('NOT_FOUND', 'Route not found.');
     }
     const identity = identityFromEvent(event);
     if (!identity) return errorResponse('UNAUTHORIZED');
     try {
+      if (event.routeKey === SUMMARIZE_ROUTE) return await summary(event, identity.ownerId);
       if (event.routeKey === LIST) {
         const query = listSessionsQuerySchema.safeParse(event.queryStringParameters ?? {});
         if (!query.success) return errorResponse('INVALID_INPUT');
@@ -200,7 +210,7 @@ export function createControlLambda(
               identity.ownerId,
               session.data,
             );
-            if (transcript.status === 'NOT_FOUND') return errorResponse('NOT_FOUND');
+            if (transcript.status !== 'OK') return errorResponse('NOT_FOUND');
             try {
               const written = await transcripts.write(session.data, transcript.value, () =>
                 repository.canExportTranscript(identity.ownerId, session.data),
@@ -298,6 +308,7 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
       });
       const clock = { now: () => new Date() };
       const bucket = env['TRANSCRIPTS_BUCKET']?.trim();
+      const modelId = env['SUMMARY_BEDROCK_MODEL_ID']?.trim();
       runtime = createControlLambda({
         repository: new DynamoControlRepository(
           DynamoDBDocumentClient.from(new DynamoDBClient({})),
@@ -310,6 +321,14 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
         config,
         clock,
         signer: createTranscribeUrlSigner(lambdaRuntimeCredentials(env)),
+        ...(modelId
+          ? {
+              summarize: createBedrockTranscriptSummarizer(
+                new BedrockRuntimeClient({ maxAttempts: 1 }),
+                modelId,
+              ),
+            }
+          : {}),
         ...(bucket ? { transcripts: createS3TranscriptStore(new S3Client({}), bucket) } : {}),
       });
     }

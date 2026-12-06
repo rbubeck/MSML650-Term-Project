@@ -11,5 +11,6 @@
 | [014](014-transcript-export.md) | Proposed | Export completed transcripts to private S3 storage |
 | [015](015-live-speaker-attribution.md) | Proposed | Microphone and system audio diarization, recording timeline and attribution |
 | [016](016-transcript-summaries.md) | Proposed | Owner-scoped on-demand transcript summaries via Amazon Bedrock |
+| [017](017-session-history-index.md) | Proposed for release | Sparse index and bounded pagination for session History |
 
 Option B ADR-001 through ADR-007 remain in Git history only. New trust-boundary, persistence, recorded-audio, derived-feature, AWS cost, or breaking compatibility decisions require an ADR and affected-owner review.

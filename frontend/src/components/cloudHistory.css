@@ -60,6 +60,26 @@
   font-size: 12px;
 }
 
+.cloud-history-summary {
+  flex: none;
+  padding: 16px clamp(18px, 3vw, 36px);
+  border-bottom: 1px solid var(--cs-line, #28374f);
+}
+
+.cloud-history-summary h3 {
+  margin: 0 0 8px;
+}
+
+.cloud-history-summary-text {
+  max-width: 76ch;
+  max-height: 35vh;
+  margin: 0;
+  line-height: 1.6;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .cloud-history-reader {
   flex: 1;
   min-height: 0;

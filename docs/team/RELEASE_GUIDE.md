@@ -51,7 +51,7 @@ This feature is implemented on the feature branch and awaits affected-owner revi
 
 ## Transcript summaries
 
-The backend provides owner-scoped summaries for completed recordings. The AWS setup is complete as reported by the team. The frontend button and live end-to-end verification are pending. Use the [summary API contract](../../API_CONTRACTS.md#transcript-summary) and the [Bedrock setup instructions](../runbooks/shared-control-lambda.md#enable-transcript-summaries).
+Transcript Library can generate and reopen owner-scoped summaries for completed recordings. Lambda saves them in the existing private bucket under `summary/`. Rollout requires the Lambda role's S3 grants, the GET summary route, and the updated Lambda and frontend. See the [summary API contract](../../API_CONTRACTS.md#transcript-summary) and [AWS rollout instructions](../runbooks/shared-control-lambda.md#enable-transcript-summaries).
 
 ## Release checks
 

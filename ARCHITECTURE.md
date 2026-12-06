@@ -27,7 +27,7 @@ flowchart TB
   B <-->|HTTPS · recording, History, summary request and response| G
   L <-->|Session state, stream epochs, acknowledged finals| D[("DynamoDB<br/>Sessions and Segments")]
   L <-->|Converse · completed transcript and summary| N["Amazon Bedrock · Nova Lite<br/>Ohio · us-east-2"]
-  L -->|Text export on completion| P[("Private S3<br/>Completed text exports")]
+  L <-->|Transcript exports and saved summaries| P[("Private S3<br/>transcripts/ and summary/")]
   G -.->|Access logs and metrics| W["CloudWatch"]
   L -.->|Application logs and metrics| W
 ```
@@ -53,11 +53,11 @@ The browser assigns meeting speaker numbers in transcript order from provider la
 
 ## Transcript summaries
 
-1. The frontend calls `POST /v1/sessions/{sessionId}/summary` with the Cognito access token and an empty body.
-2. Lambda verifies ownership and completion, then assembles the acknowledged finals from DynamoDB.
-3. Lambda sends the transcript text to Amazon Bedrock Converse in Ohio and returns Nova Lite’s plain-text summary to the browser. The summary is generated on demand. The app does not store it or read the S3 export to generate it.
+1. Transcript Library calls `GET /v1/sessions/{sessionId}/summary` with the Cognito access token. Lambda checks ownership and completion in DynamoDB, then reads the saved summary from private S3.
+2. When the user clicks **Summarize**, the frontend sends an empty-body POST to the same path. For a session without a saved summary, Lambda assembles acknowledged finals from DynamoDB and sends the text to Amazon Bedrock Converse in Ohio.
+3. Lambda saves Nova Lite’s plain-text output to `summary/<sessionId>.txt` before returning it. Reopening the transcript displays the saved summary. Deleting the transcript removes both S3 objects.
 
-The AWS setup is complete as reported by the team. The frontend button and live end-to-end verification remain pending. See the [summary API contract](API_CONTRACTS.md#transcript-summary).
+See the [summary API contract](API_CONTRACTS.md#transcript-summary) and [AWS rollout steps](docs/runbooks/shared-control-lambda.md#enable-transcript-summaries).
 
 ## Trust and durability
 

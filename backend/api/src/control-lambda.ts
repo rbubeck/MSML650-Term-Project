@@ -29,10 +29,15 @@ import {
   createBedrockTranscriptSummarizer,
   type TranscriptSummarizer,
 } from './aws/bedrock-transcript-summarizer.js';
-import { createSummaryHandler, SUMMARIZE_ROUTE } from './routes/summary.js';
+import { createSummaryHandler, READ_SUMMARY_ROUTE, SUMMARIZE_ROUTE } from './routes/summary.js';
 import { createTranscribeUrlSigner, lambdaRuntimeCredentials } from './aws/transcribe-signer.js';
 import { DynamoControlRepository } from './aws/dynamo-control-repository.js';
-import { createS3TranscriptStore, type TranscriptStore } from './aws/s3-transcript-store.js';
+import {
+  createS3SummaryStore,
+  createS3TranscriptStore,
+  type SummaryStore,
+  type TranscriptStore,
+} from './aws/s3-transcript-store.js';
 import { validateStreamUrlConfig } from './config.js';
 import type { ApiGatewayEvent, ApiGatewayResult } from './http/events.js';
 import { identityFromEvent } from './http/identity.js';
@@ -116,11 +121,12 @@ export function createControlLambda(
     repository: ControlRepository;
     newId?: () => string;
     transcripts?: TranscriptStore;
+    summaries?: SummaryStore;
     summarize?: TranscriptSummarizer;
   },
 ) {
-  const { repository, config, clock, newId = randomUUID, transcripts } = options;
-  const summary = createSummaryHandler(repository, options.summarize);
+  const { repository, config, clock, newId = randomUUID, transcripts, summaries } = options;
+  const summary = createSummaryHandler(repository, summaries, options.summarize);
   const streamUrl = createStreamUrlHandler({
     ...options,
     recordIssuance: (ownerId, sessionId, epoch) =>
@@ -137,6 +143,7 @@ export function createControlLambda(
       event.routeKey !== RENAME &&
       event.routeKey !== LIST &&
       event.routeKey !== GET &&
+      event.routeKey !== READ_SUMMARY_ROUTE &&
       event.routeKey !== SUMMARIZE_ROUTE
     ) {
       return errorResponse('NOT_FOUND', 'Route not found.');
@@ -144,7 +151,9 @@ export function createControlLambda(
     const identity = identityFromEvent(event);
     if (!identity) return errorResponse('UNAUTHORIZED');
     try {
-      if (event.routeKey === SUMMARIZE_ROUTE) return await summary(event, identity.ownerId);
+      if (event.routeKey === SUMMARIZE_ROUTE || event.routeKey === READ_SUMMARY_ROUTE) {
+        return await summary(event, identity.ownerId);
+      }
       if (event.routeKey === LIST) {
         const query = listSessionsQuerySchema.safeParse(event.queryStringParameters ?? {});
         if (!query.success) return errorResponse('INVALID_INPUT');
@@ -186,6 +195,7 @@ export function createControlLambda(
         }
         try {
           await transcripts.remove(session.data);
+          await summaries?.remove(session.data);
           const removed = await repository.deleteSessionRecords(identity.ownerId, session.data);
           if (!removed) return errorResponse('NOT_FOUND');
           return { statusCode: 204, body: '', headers: { 'Cache-Control': 'no-store' } };
@@ -308,6 +318,7 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
       });
       const clock = { now: () => new Date() };
       const bucket = env['TRANSCRIPTS_BUCKET']?.trim();
+      const s3 = bucket ? new S3Client({}) : undefined;
       const modelId = env['SUMMARY_BEDROCK_MODEL_ID']?.trim();
       runtime = createControlLambda({
         repository: new DynamoControlRepository(
@@ -329,7 +340,12 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
               ),
             }
           : {}),
-        ...(bucket ? { transcripts: createS3TranscriptStore(new S3Client({}), bucket) } : {}),
+        ...(bucket && s3
+          ? {
+              transcripts: createS3TranscriptStore(s3, bucket),
+              summaries: createS3SummaryStore(s3, bucket),
+            }
+          : {}),
       });
     }
     return await runtime(event);

@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  formatTranscriptExport,
-  transcriptLines,
-  type SessionDetail,
-} from '@live-transcription/contracts';
+import { transcriptLines, type SessionDetail } from '@live-transcription/contracts';
 import { Download } from 'lucide-react';
 import { cognitoAuth } from '../auth/cognito';
 import { downloadText } from '../lib/downloadText';
 import { sourceLabel } from '../lib/sourceLabels';
+import { formatHistoryTranscript } from '../lib/transcriptText';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { ContinuousTranscript } from './ContinuousTranscript';
@@ -113,10 +110,7 @@ function CloudTranscript({
         controller.signal,
       );
       controller.signal.throwIfAborted();
-      downloadText(
-        label.title,
-        formatTranscriptExport(segments, { includeTimestamps: false, microphoneLabel: 'Host' }),
-      );
+      downloadText(label.title, formatHistoryTranscript(segments));
     } catch {
       if (!controller.signal.aborted) setDownloadError(true);
     } finally {

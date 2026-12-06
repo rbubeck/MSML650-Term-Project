@@ -5,6 +5,7 @@ import { Copy, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import type { Session } from '@live-transcription/contracts';
 import { cognitoAuth } from '../auth/cognito';
 import { config } from '../config';
+import { formatHistoryTranscript } from '../lib/transcriptText';
 import { TeamApi } from '../services/teamApi';
 import './sessionActions.css';
 
@@ -33,11 +34,13 @@ export function SessionActions({
   const menu = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const pending = useRef(false);
+  const copyRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      copyRef.current?.abort();
     };
   }, []);
 
@@ -112,20 +115,16 @@ export function SessionActions({
         await api.deleteSession(session.sessionId);
         if (mounted.current) onChanged({ kind: 'delete', id: session.sessionId });
       } else {
-        // Fetch every page, not just the text currently visible in the reader.
-        const lines: string[] = [];
-        const seen = new Set<string>();
-        let cursor: string | undefined;
-        do {
-          const detail = await api.getSession(session.sessionId, cursor);
-          if (!mounted.current) return;
-          lines.push(...detail.segments.items.map(({ text }) => text));
-          cursor = detail.segments.nextCursor;
-          if (cursor && seen.has(cursor)) throw new Error('Transcript pagination did not advance.');
-          if (cursor) seen.add(cursor);
-        } while (cursor);
-        if (!mounted.current) return;
-        await navigator.clipboard.writeText(lines.join('\n'));
+        const controller = new AbortController();
+        copyRef.current = controller;
+        const detail = await api.getSession(session.sessionId);
+        const segments = await api.getTranscriptSegments(
+          session.sessionId,
+          detail.segments,
+          controller.signal,
+        );
+        if (!mounted.current || controller.signal.aborted) return;
+        await navigator.clipboard.writeText(formatHistoryTranscript(segments));
         if (mounted.current) onMessage('Transcript copied.');
       }
     } catch (error) {
@@ -141,6 +140,7 @@ export function SessionActions({
           : `Could not ${verb} transcript. Check the connection, CORS or browser permissions and retry.`,
       );
     } finally {
+      copyRef.current = null;
       pending.current = false;
       if (mounted.current) setBusy(false);
     }

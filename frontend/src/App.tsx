@@ -37,7 +37,6 @@ import {
   Radio,
   Search,
   Settings2,
-  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -59,11 +58,7 @@ import { createFakeTranscribeTransport } from './services/fakeTranscribeSocket';
 import type { CaptionPhase, CaptionView } from './lib/viewModels';
 import { ContinuousTranscript } from './components/ContinuousTranscript';
 import { CloudHistory } from './components/CloudHistory';
-import {
-  RecordingSummary,
-  RecordingViewTabs,
-  type RecordingView,
-} from './components/RecordingSummary';
+import { RecordingSummary, type RecordingView } from './components/RecordingSummary';
 import { SessionActions, type SessionChange } from './components/SessionActions';
 import { exportDemoTranscript, MockSessionStore } from './services/mockSessions';
 import { TeamApi } from './services/teamApi';
@@ -270,8 +265,6 @@ function AuthScreen({
             <AudioLines size={120} strokeWidth={1} />
           </div>
         </div>
-
-        <small>MSML 650 · Cloud Computing Project</small>
       </div>
 
       <div className="auth-form-wrap">
@@ -425,13 +418,6 @@ function AuthScreen({
               )}
             </form>
           )}
-
-          <div className="auth-security">
-            <ShieldCheck size={16} />
-            {config.mode === 'aws'
-              ? 'Final text is saved to your signed-in session. Audio is streamed directly to Transcribe.'
-              : 'The local demo uses simulated saves.'}
-          </div>
         </div>
       </div>
     </div>
@@ -1533,7 +1519,7 @@ export function App() {
 
           {page === 'live' && (
             <section
-              className={`recording-workspace ${hasActiveWorkspace ? 'recording-active' : 'recording-idle'}`}
+              className={`recording-workspace ${hasActiveWorkspace ? 'recording-active' : 'recording-idle'}${showingSavedSummary ? ' recording-wide' : ''}`}
               aria-label="Recording workspace"
             >
               {!hasActiveWorkspace ? (
@@ -1630,9 +1616,6 @@ export function App() {
                         </strong>
                       </div>
                     </div>
-                    {canSummarizeRecording && (
-                      <RecordingViewTabs view={savedRecordingView} onChange={changeSavedView} />
-                    )}
                     <div className="live-levels" aria-label="Audio input levels">
                       {useMicrophone && (
                         <span title={`Microphone level ${Math.round(micDisplayLevel * 100)}%`}>
@@ -1656,23 +1639,38 @@ export function App() {
                     </div>
                   )}
                   <div
-                    className="live-document-shell recording-transcript-panel"
-                    aria-live="polite"
-                    hidden={showingSavedSummary}
+                    className={`recording-document-layout${showingSavedSummary ? ' recording-document-split' : ''}`}
                   >
-                    <ContinuousTranscript
-                      captions={selectedDisplay}
-                      active={micStatus === 'recording'}
-                      simulated={config.mode === 'mock'}
-                    />
-                  </div>
-                  {canSummarizeRecording && (
-                    <div className="recording-summary-panel" hidden={!showingSavedSummary}>
-                      <RecordingSummary
-                        key={savedRecordingId}
-                        sessionId={savedRecordingId}
-                        autoGenerate={generateSavedSummary}
+                    <div
+                      className="live-document-shell recording-transcript-panel"
+                      aria-live="polite"
+                    >
+                      {showingSavedSummary && <h3 className="recording-pane-title">Transcript</h3>}
+                      <ContinuousTranscript
+                        captions={selectedDisplay}
+                        active={micStatus === 'recording'}
+                        simulated={config.mode === 'mock'}
                       />
+                    </div>
+                    {canSummarizeRecording && (
+                      <div className="recording-summary-panel" hidden={!showingSavedSummary}>
+                        <RecordingSummary
+                          key={savedRecordingId}
+                          sessionId={savedRecordingId}
+                          autoGenerate={generateSavedSummary}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {canSummarizeRecording && !showingSavedSummary && (
+                    <div className="recording-summary-trigger">
+                      <button
+                        type="button"
+                        className="primary saved-summary-action"
+                        onClick={() => changeSavedView('summary', true)}
+                      >
+                        <Sparkles size={16} aria-hidden="true" /> Summarize
+                      </button>
                     </div>
                   )}
                   {savedRecordingId ? (
@@ -1691,15 +1689,6 @@ export function App() {
                         </div>
                       </div>
                       <div className="live-session-actions">
-                        {canSummarizeRecording && (
-                          <button
-                            type="button"
-                            className="secondary saved-summary-action"
-                            onClick={() => changeSavedView('summary', true)}
-                          >
-                            <Sparkles size={16} aria-hidden="true" /> Summarize
-                          </button>
-                        )}
                         <button
                           type="button"
                           className="secondary"

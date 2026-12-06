@@ -18,6 +18,29 @@ function notify(visible: boolean): void {
   );
 }
 
+// Optional Chromium Conditional Focus: keep CloudScribe visible after sharing.
+function withCapturingFocus(options: DisplayMediaStreamOptions): DisplayMediaStreamOptions {
+  type FocusController = {
+    setFocusBehavior(behavior: 'focus-capturing-application' | 'no-focus-change'): void;
+  };
+  const Controller = (globalThis as unknown as { CaptureController?: new () => FocusController })
+    .CaptureController;
+  if (typeof Controller !== 'function') return options;
+  try {
+    const controller = new Controller();
+    try {
+      controller.setFocusBehavior('focus-capturing-application');
+    } catch {
+      controller.setFocusBehavior('no-focus-change');
+    }
+    const captureOptions: DisplayMediaStreamOptions = { ...options };
+    return Object.assign(captureOptions, { controller });
+  } catch {
+    // Unsupported browsers must still be able to share audio normally.
+    return options;
+  }
+}
+
 export async function requestDisplayMediaWithHint(
   options: DisplayMediaStreamOptions,
 ): Promise<MediaStream> {
@@ -28,7 +51,7 @@ export async function requestDisplayMediaWithHint(
   const startedAt = performance.now();
   try {
     // Keep this call synchronous with the original user gesture.
-    return await navigator.mediaDevices.getDisplayMedia(options);
+    return await navigator.mediaDevices.getDisplayMedia(withCapturingFocus(options));
   } catch (error) {
     // Browsers may report either cancellation or denial as NotAllowedError.
     const name = error instanceof Error ? error.name : '';

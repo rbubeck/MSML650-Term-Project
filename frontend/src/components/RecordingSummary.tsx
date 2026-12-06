@@ -4,6 +4,8 @@ import { cognitoAuth } from '../auth/cognito';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { SummaryMarkdown } from './SummaryMarkdown';
+import { PanelDownload } from './PanelDownload';
+import { downloadRecording, type DownloadFormat } from '../lib/recordingDownload';
 import './recordingSummary.css';
 
 const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
@@ -27,7 +29,7 @@ export function RecordingViewTabs({
         <FileText size={15} aria-hidden="true" /> Transcript
       </button>
       <button type="button" aria-pressed={view === 'summary'} onClick={() => onChange('summary')}>
-        <Sparkles size={15} aria-hidden="true" /> Summary
+        <Sparkles size={15} aria-hidden="true" /> Transcript + Summary
       </button>
     </div>
   );
@@ -35,12 +37,19 @@ export function RecordingViewTabs({
 
 export function RecordingSummary({
   sessionId,
+  title = `Recording-${sessionId}`,
   autoGenerate = false,
+  showDownload = false,
 }: {
   sessionId: string;
+  title?: string;
   autoGenerate?: boolean;
+  showDownload?: boolean;
 }) {
   const [summary, setSummary] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
+  const summaryTextRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<
     'loading' | 'ready' | 'generating' | 'load-error' | 'generate-error'
   >('loading');
@@ -89,10 +98,39 @@ export function RecordingSummary({
     if (!summary) void generate();
   }, [autoGenerate, status, summary, generate]);
 
+  async function downloadSummary(format: DownloadFormat) {
+    if (!summary || downloading) return;
+    setDownloading(true);
+    setDownloadError(false);
+    try {
+      const text = format === 'md' ? summary : summaryTextRef.current?.innerText || summary;
+      await downloadRecording(`${title}-summary`, text, format);
+    } catch {
+      setDownloadError(true);
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <section className="recording-summary-content" aria-label="Transcript summary">
-      <h3>AI summary</h3>
-      {summary && <SummaryMarkdown summary={summary} />}
+      <div className="recording-pane-toolbar">
+        <h3>AI summary</h3>
+        {showDownload && (
+          <PanelDownload
+            label="summary"
+            defaultFormat="md"
+            disabled={!summary || downloading}
+            onDownload={(format) => void downloadSummary(format)}
+          />
+        )}
+      </div>
+      {downloadError && <p role="alert">Could not download the summary. Please try again.</p>}
+      {summary && (
+        <div ref={summaryTextRef}>
+          <SummaryMarkdown summary={summary} />
+        </div>
+      )}
       {status === 'loading' && <p role="status">Loading summary…</p>}
       {status === 'generating' && (
         <div className="recording-summary-progress" role="status">

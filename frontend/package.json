@@ -13,6 +13,7 @@
     "@live-transcription/contracts": "*",
     "@live-transcription/stream-client": "*",
     "aws-amplify": "^6.16.0",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.482.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

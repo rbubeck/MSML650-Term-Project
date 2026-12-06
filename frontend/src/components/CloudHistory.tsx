@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { transcriptLines, type SessionDetail } from '@live-transcription/contracts';
-import { Download } from 'lucide-react';
 import { cognitoAuth } from '../auth/cognito';
-import { downloadText } from '../lib/downloadText';
+import { downloadRecording, type DownloadFormat } from '../lib/recordingDownload';
+import { PanelDownload } from './PanelDownload';
 import { sourceLabel } from '../lib/sourceLabels';
 import { formatHistoryTranscript } from '../lib/transcriptText';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { ContinuousTranscript } from './ContinuousTranscript';
+import { RecordingSummary } from './RecordingSummary';
 import './cloudHistory.css';
 
 const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
 const recordingTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
-const recordingDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const sessionDateTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
   timeStyle: 'short',
@@ -23,83 +23,9 @@ function sessionLabel({ title, createdAt }: { title: string; createdAt: string }
   return title === 'Untitled session'
     ? {
         title: `Recording at ${recordingTime.format(created)}`,
-        date: recordingDate.format(created),
+        date: sessionDateTime.format(created),
       }
     : { title, date: sessionDateTime.format(created) };
-}
-
-function CloudSummary({ sessionId }: { sessionId: string }) {
-  const [summary, setSummary] = useState<string | null>(null);
-  const [status, setStatus] = useState<
-    'loading' | 'ready' | 'generating' | 'load-error' | 'generate-error'
-  >('loading');
-  const [attempt, setAttempt] = useState(0);
-  const generation = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void api.getSummary(sessionId, controller.signal).then(
-      (saved) => {
-        if (controller.signal.aborted) return;
-        setSummary(saved);
-        setStatus('ready');
-      },
-      () => {
-        if (!controller.signal.aborted) setStatus('load-error');
-      },
-    );
-    return () => {
-      controller.abort();
-      generation.current?.abort();
-    };
-  }, [sessionId, attempt]);
-
-  async function generate() {
-    if (generation.current) return;
-    const controller = new AbortController();
-    generation.current = controller;
-    setStatus('generating');
-    try {
-      const saved = await api.generateSummary(sessionId, controller.signal);
-      if (controller.signal.aborted) return;
-      setSummary(saved);
-      setStatus('ready');
-    } catch {
-      if (!controller.signal.aborted) setStatus('generate-error');
-    } finally {
-      generation.current = null;
-    }
-  }
-
-  return (
-    <section className="cloud-history-summary" aria-label="Transcript summary">
-      <h3>Summary</h3>
-      {summary && <p className="cloud-history-summary-text">{summary}</p>}
-      {status === 'loading' && <p role="status">Loading summary…</p>}
-      {status === 'generating' && <p role="status">Generating summary…</p>}
-      {status === 'load-error' && (
-        <>
-          <p role="alert">Could not load the saved summary.</p>
-          <button
-            type="button"
-            className="secondary small"
-            onClick={() => {
-              setStatus('loading');
-              setAttempt((count) => count + 1);
-            }}
-          >
-            Retry
-          </button>
-        </>
-      )}
-      {status === 'generate-error' && <p role="alert">Could not generate the summary.</p>}
-      {!summary && (status === 'ready' || status === 'generate-error') && (
-        <button type="button" className="secondary small" onClick={() => void generate()}>
-          {status === 'ready' ? 'Summarize' : 'Retry summary'}
-        </button>
-      )}
-    </section>
-  );
 }
 
 function CloudTranscript({
@@ -170,8 +96,11 @@ function CloudTranscript({
       streamOffsetMs: segment.streamOffsetMs,
     })) ?? [];
   const label = detail && sessionLabel(detail);
+  const canSummarize = Boolean(
+    detail?.completedAt && (captions.length > 0 || detail.segments.nextCursor),
+  );
 
-  async function downloadTranscript() {
+  async function downloadTranscript(format: DownloadFormat) {
     if (!detail || !label || downloadRef.current) return;
     const controller = new AbortController();
     downloadRef.current = controller;
@@ -184,7 +113,13 @@ function CloudTranscript({
         controller.signal,
       );
       controller.signal.throwIfAborted();
-      downloadText(label.title, formatHistoryTranscript(segments));
+      const text = formatHistoryTranscript(segments);
+      // Blank lines preserve speaker-turn boundaries in Markdown renderers.
+      await downloadRecording(
+        label.title,
+        format === 'md' ? text.split('\n').join('\n\n') : text,
+        format,
+      );
     } catch {
       if (!controller.signal.aborted) setDownloadError(true);
     } finally {
@@ -204,58 +139,71 @@ function CloudTranscript({
                 <time dateTime={detail.createdAt}>{label.date}</time> · {detail.languageCode}
               </p>
             </div>
-            <button
-              type="button"
-              className="secondary small cloud-history-download"
-              disabled={
-                downloading || (!detail.segments.items.length && !detail.segments.nextCursor)
-              }
-              onClick={() => void downloadTranscript()}
-            >
-              <Download size={15} aria-hidden="true" />
-              {downloading ? 'Preparing download…' : 'Download TXT'}
-            </button>
           </header>
           {downloadError && (
             <p className="padded-muted" role="alert">
               Could not download the full transcript. Please try again.
             </p>
           )}
-          {detail.completedAt && (captions.length > 0 || detail.segments.nextCursor) && (
-            <CloudSummary sessionId={sessionId} />
-          )}
-          {captions.length > 0 ? (
-            <div className="cloud-history-reader">
-              <ContinuousTranscript captions={captions} context="history" />
-            </div>
-          ) : (
-            <p className="padded-muted">No saved text yet.</p>
-          )}
         </>
       )}
-      {loading && (
-        <p className="padded-muted" role="status">
-          Loading transcript…
-        </p>
-      )}
-      {error && (
-        <p className="padded-muted" role="alert">
-          Could not load the transcript. {error}
-        </p>
-      )}
-      {!loading && (error || detail?.segments.nextCursor) && (
-        <button
-          className="secondary small cloud-history-action"
-          onClick={() => {
-            setLoading(true);
-            setError(undefined);
-            if (error) setAttempt((previous) => previous + 1);
-            else setCursor(detail?.segments.nextCursor);
-          }}
-        >
-          {error ? 'Retry' : 'Load more text'}
-        </button>
-      )}
+      <div
+        className={`recording-document-layout${canSummarize ? ' recording-document-split' : ''}`}
+      >
+        <div className="cloud-history-reader recording-transcript-panel">
+          {detail && label && (
+            <div className="recording-pane-toolbar recording-transcript-toolbar">
+              <h3>Transcript</h3>
+              <PanelDownload
+                label="transcript"
+                defaultFormat="txt"
+                disabled={
+                  downloading || (!detail.segments.items.length && !detail.segments.nextCursor)
+                }
+                onDownload={(format) => void downloadTranscript(format)}
+              />
+            </div>
+          )}
+          {captions.length > 0 ? (
+            <ContinuousTranscript captions={captions} context="history" />
+          ) : (
+            detail && !loading && <p className="padded-muted">No saved text yet.</p>
+          )}
+          {loading && (
+            <p className="padded-muted" role="status">
+              Loading transcript…
+            </p>
+          )}
+          {error && (
+            <p className="padded-muted" role="alert">
+              Could not load the transcript. {error}
+            </p>
+          )}
+          {!loading && (error || detail?.segments.nextCursor) && (
+            <button
+              className="secondary small cloud-history-action"
+              onClick={() => {
+                setLoading(true);
+                setError(undefined);
+                if (error) setAttempt((previous) => previous + 1);
+                else setCursor(detail?.segments.nextCursor);
+              }}
+            >
+              {error ? 'Retry' : 'Load more text'}
+            </button>
+          )}
+        </div>
+        {canSummarize && (
+          <div className="recording-summary-panel">
+            <RecordingSummary
+              key={sessionId}
+              sessionId={sessionId}
+              title={label?.title ?? 'Recording'}
+              showDownload
+            />
+          </div>
+        )}
+      </div>
     </>
   );
 }

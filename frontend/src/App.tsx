@@ -14,7 +14,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { transcriptLines, type SessionPage } from '@live-transcription/contracts';
 import {
-  Activity,
   ArrowUpRight,
   Users,
   AudioLines,
@@ -28,7 +27,6 @@ import {
   Download,
   FileAudio,
   FileText,
-  HardDrive,
   LockKeyhole,
   LogOut,
   Mic,
@@ -39,7 +37,6 @@ import {
   Radio,
   Search,
   Settings2,
-  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -52,7 +49,7 @@ import { config, hasCloudConfig, hasAuthConfig } from './config';
 import { sourceLabel } from './lib/sourceLabels';
 import { visualLevel } from './audio/sourceCapture';
 import { mergeLiveCaption } from './lib/continuousTranscript';
-import { audioFormatLabel, audioSourceExplanation } from './audio/sourcePresentation';
+import { audioSourceExplanation } from './audio/sourcePresentation';
 import {
   SeparateStreamAdapter,
   type SeparateStreamHandlers,
@@ -61,6 +58,7 @@ import { createFakeTranscribeTransport } from './services/fakeTranscribeSocket';
 import type { CaptionPhase, CaptionView } from './lib/viewModels';
 import { ContinuousTranscript } from './components/ContinuousTranscript';
 import { CloudHistory } from './components/CloudHistory';
+import { RecordingSummary, type RecordingView } from './components/RecordingSummary';
 import { SessionActions, type SessionChange } from './components/SessionActions';
 import { exportDemoTranscript, MockSessionStore } from './services/mockSessions';
 import { TeamApi } from './services/teamApi';
@@ -267,8 +265,6 @@ function AuthScreen({
             <AudioLines size={120} strokeWidth={1} />
           </div>
         </div>
-
-        <small>MSML 650 · Cloud Computing Project</small>
       </div>
 
       <div className="auth-form-wrap">
@@ -422,13 +418,6 @@ function AuthScreen({
               )}
             </form>
           )}
-
-          <div className="auth-security">
-            <ShieldCheck size={16} />
-            {config.mode === 'aws'
-              ? 'Final text is saved to your signed-in session. Audio is streamed directly to Transcribe.'
-              : 'The local demo uses simulated saves.'}
-          </div>
         </div>
       </div>
     </div>
@@ -530,6 +519,11 @@ export function App() {
   const [version, setVersion] = useState(0);
   const [selectedId, setSelectedId] = useState('');
   const [savedRecordingId, setSavedRecordingId] = useState('');
+  const [savedView, setSavedView] = useState<{
+    sessionId: string;
+    view: RecordingView;
+    generateRequested: boolean;
+  } | null>(null);
   const [cloudSessions, setCloudSessions] = useState<SessionPage['items']>([]);
   const [cloudHistoryStatus, setCloudHistoryStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading',
@@ -644,6 +638,7 @@ export function App() {
     if (nextPage === 'live' && page !== 'live' && !cloudSessionRef.current && !micRef.current) {
       setSelectedId('');
       setSavedRecordingId('');
+      setSavedView(null);
       setLiveDemoCaptions([]);
       setMicError('');
       setMicStatus('idle');
@@ -674,6 +669,7 @@ export function App() {
       return;
     }
     setSavedRecordingId('');
+    setSavedView(null);
     setSelectedId(id);
     setPage('history');
     setLibraryOpen(true);
@@ -693,6 +689,7 @@ export function App() {
       return;
     }
     setSavedRecordingId('');
+    setSavedView(null);
     for (const timer of timersRef.current) clearTimeout(timer);
     timersRef.current = [];
     if (window.matchMedia('(max-width: 760px)').matches) setSidebarExpanded(false);
@@ -725,6 +722,7 @@ export function App() {
       if (selectedId === change.id) setSelectedId('');
       if (savedRecordingId === change.id) {
         setSavedRecordingId('');
+        setSavedView(null);
         setLiveDemoCaptions([]);
       }
       setToast('Transcript deleted.');
@@ -1116,6 +1114,7 @@ export function App() {
     cloudStopped.current = false;
     setSelectedId('');
     setSavedRecordingId('');
+    setSavedView(null);
     setCloudSessions([]);
     setLibraryOpen(false);
     setQuery('');
@@ -1174,6 +1173,7 @@ export function App() {
         ? {
             label: owner.label,
             mode: owner.mode,
+            ...(owner.email ? { email: owner.email } : {}),
             ...(displayName ? { displayName } : {}),
           }
         : current,
@@ -1181,6 +1181,24 @@ export function App() {
   }
 
   const selectedDisplay = liveDemoCaptions;
+  const canSummarizeRecording =
+    config.mode === 'aws' && Boolean(savedRecordingId) && selectedDisplay.length > 0;
+  const savedRecordingView =
+    savedView?.sessionId === savedRecordingId ? savedView.view : 'transcript';
+  const showingSavedSummary = canSummarizeRecording && savedRecordingView === 'summary';
+  const generateSavedSummary = Boolean(
+    savedView?.sessionId === savedRecordingId && savedView.generateRequested,
+  );
+  function changeSavedView(view: RecordingView, requestGeneration = false) {
+    if (!canSummarizeRecording) return;
+    setSavedView((previous) => ({
+      sessionId: savedRecordingId,
+      view,
+      generateRequested:
+        requestGeneration ||
+        Boolean(previous?.sessionId === savedRecordingId && previous.generateRequested),
+    }));
+  }
   const hasActiveWorkspace =
     Boolean(savedRecordingId) ||
     micStatus === 'requesting' ||
@@ -1270,6 +1288,7 @@ export function App() {
                         <SessionActions
                           key={item.sessionId}
                           session={item}
+                          displayTitle={cloudSessionTitle(item)}
                           onChanged={cloudSessionChanged}
                           onMessage={setToast}
                           disabled={
@@ -1351,19 +1370,17 @@ export function App() {
           </button>
         </nav>
         <div className="sidebar-bottom">
-          <div className="connection-status">
-            <span className={`status-dot ${config.mode === 'aws' ? 'pending' : ''}`} />
-            <span className="sidebar-copy">
-              {config.mode === 'mock' ? 'Local demo' : 'AWS mode'}
-            </span>
-          </div>
           <button className="profile" onClick={() => void logout()} title="Sign out">
             <div className="profile-avatar">
               <UserCircle size={23} />
             </div>
             <div>
-              <strong>{account.displayName || account.label}</strong>
-              <small>{account.mode === 'demo' ? 'Demo account' : 'Cognito account'}</small>
+              <strong>
+                {account.displayName?.trim() ||
+                  account.email ||
+                  (account.mode === 'demo' ? account.label : 'Account')}
+              </strong>
+              <small>{account.mode === 'demo' ? 'Demo account' : 'Your account'}</small>
             </div>
             <LogOut size={17} />
           </button>
@@ -1379,9 +1396,6 @@ export function App() {
           </div>
           <div className="topbar-right">
             <ThemeToggle />
-            <span className="top-label">
-              <ShieldCheck size={15} /> {config.mode === 'mock' ? 'Demo mode' : 'Signed in'}
-            </span>
             <button
               className="icon-button"
               aria-label="View settings"
@@ -1505,7 +1519,7 @@ export function App() {
 
           {page === 'live' && (
             <section
-              className={`recording-workspace ${hasActiveWorkspace ? 'recording-active' : 'recording-idle'}`}
+              className={`recording-workspace ${hasActiveWorkspace ? 'recording-active' : 'recording-idle'}${showingSavedSummary ? ' recording-wide' : ''}`}
               aria-label="Recording workspace"
             >
               {!hasActiveWorkspace ? (
@@ -1542,9 +1556,10 @@ export function App() {
                         <Users size={21} strokeWidth={1.8} />
                       </span>
                       <span className="choice-copy">
-                        <strong>Capture a group meeting</strong>
+                        <strong>Share system audio</strong>
                         <small>
-                          Capture your voice and audio from a meeting tab, desktop app, or screen.
+                          Transcribe audio from a browser tab, app or screen, along with your
+                          microphone.
                         </small>
                       </span>
                       <ArrowUpRight size={19} className="choice-arrow" />
@@ -1563,9 +1578,6 @@ export function App() {
                       </div>
                     </div>
                   )}
-                  <p className="recording-notice">
-                    Notify participants and obtain permission before recording.
-                  </p>
                   {micError && (
                     <p className="form-feedback launcher-error" role="alert">
                       {micError}
@@ -1602,13 +1614,6 @@ export function App() {
                                     ? 'Capture interrupted'
                                     : 'Session'}
                         </strong>
-                        <span>
-                          {audioFormatLabel(
-                            config.mode,
-                            audioSelection,
-                            useSystemAudio && config.mode === 'aws',
-                          )}
-                        </span>
                       </div>
                     </div>
                     <div className="live-levels" aria-label="Audio input levels">
@@ -1633,13 +1638,41 @@ export function App() {
                       {micError}
                     </div>
                   )}
-                  <div className="live-document-shell" aria-live="polite">
-                    <ContinuousTranscript
-                      captions={selectedDisplay}
-                      active={micStatus === 'recording'}
-                      simulated={config.mode === 'mock'}
-                    />
+                  <div
+                    className={`recording-document-layout${showingSavedSummary ? ' recording-document-split' : ''}`}
+                  >
+                    <div
+                      className="live-document-shell recording-transcript-panel"
+                      aria-live="polite"
+                    >
+                      {showingSavedSummary && <h3 className="recording-pane-title">Transcript</h3>}
+                      <ContinuousTranscript
+                        captions={selectedDisplay}
+                        active={micStatus === 'recording'}
+                        simulated={config.mode === 'mock'}
+                      />
+                    </div>
+                    {canSummarizeRecording && (
+                      <div className="recording-summary-panel" hidden={!showingSavedSummary}>
+                        <RecordingSummary
+                          key={savedRecordingId}
+                          sessionId={savedRecordingId}
+                          autoGenerate={generateSavedSummary}
+                        />
+                      </div>
+                    )}
                   </div>
+                  {canSummarizeRecording && !showingSavedSummary && (
+                    <div className="recording-summary-trigger">
+                      <button
+                        type="button"
+                        className="primary saved-summary-action"
+                        onClick={() => changeSavedView('summary', true)}
+                      >
+                        <Sparkles size={16} aria-hidden="true" /> Summarize
+                      </button>
+                    </div>
+                  )}
                   {savedRecordingId ? (
                     <footer className="recording-dock saved-recording-dock">
                       <div className="saved-recording-status" role="status">
@@ -1872,9 +1905,8 @@ export function App() {
             <>
               <div className="page-heading">
                 <div>
-                  <div className="eyebrow accent">SYSTEM READINESS</div>
                   <h1>Settings</h1>
-                  <p>Know exactly which pieces are real, mocked or awaiting team acceptance.</p>
+                  <p>Manage your profile and preferences.</p>
                 </div>
               </div>
               <ProfileNameSettings
@@ -1882,46 +1914,9 @@ export function App() {
                 name={account.displayName ?? ''}
                 onSave={savePreferredName}
               />
-              <h2 className="cs-integration-title">Integration overview</h2>
-              <div className="settings-grid">
-                <section className="panel setting-card">
-                  <div className="setting-icon">
-                    <UserCircle size={22} />
-                  </div>
-                  <h3>Authentication</h3>
-                  <p>
-                    {config.mode === 'mock'
-                      ? 'Local demo account only.'
-                      : 'Amazon Cognito client configured. Backend identity enforcement remains the API owner’s responsibility.'}
-                  </p>
-                  <span className="tiny-status">
-                    {config.mode === 'mock' ? 'FAKE-BACKED' : 'COGNITO CLIENT'}
-                  </span>
-                </section>
-                <section className="panel setting-card">
-                  <div className="setting-icon">
-                    <Activity size={22} />
-                  </div>
-                  <h3>Streaming</h3>
-                  <p>
-                    AudioWorklet forwards selected audio through the shared EventStream client. AWS
-                    mode uses a signed capability from the session API.
-                  </p>
-                  <span className="tiny-status">CAPTURE-TO-STREAM CONNECTED</span>
-                </section>
-                <section className="panel setting-card">
-                  <div className="setting-icon">
-                    <HardDrive size={22} />
-                  </div>
-                  <h3>Persistence</h3>
-                  <p>
-                    The control API can create sessions and acknowledge final text. Cloud history,
-                    completion and deletion use the authenticated control API.
-                  </p>
-                </section>
-              </div>
               {config.mode === 'aws' && (
-                <section className="panel api-check">
+                <details className="panel api-check">
+                  <summary>Advanced: API connectivity</summary>
                   <div>
                     <h3>API connectivity</h3>
                     <p>
@@ -1943,7 +1938,7 @@ export function App() {
                         ? 'API request failed. Check deployment, CORS, authorizer and contract.'
                         : ''}
                   </span>
-                </section>
+                </details>
               )}
               {/*<section className="panel architecture-note">
                 <h3>Accepted team architecture · Option A</h3>

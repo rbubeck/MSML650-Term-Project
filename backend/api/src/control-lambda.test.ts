@@ -258,6 +258,16 @@ function fixture(summaryEnabled = true) {
     async () => 'Overview: The team discussed next steps.',
   );
   const removeTranscript = vi.fn<TranscriptStore['remove']>(async () => {});
+  const savedSummaries = new Map<string, string>();
+  const readSummary = vi.fn(async (sessionId: string) => savedSummaries.get(sessionId) ?? null);
+  const writeSummary = vi.fn<TranscriptStore['write']>(async (sessionId, text, canWrite) => {
+    if (!(await canWrite())) return false;
+    if (!savedSummaries.has(sessionId)) savedSummaries.set(sessionId, text);
+    return true;
+  });
+  const removeSummary = vi.fn(async (sessionId: string) => {
+    savedSummaries.delete(sessionId);
+  });
 
   const handler = createControlLambda({
     config: { region: 'us-east-2', expirySeconds: 60, allowedLanguageCodes: new Set(['en-US']) },
@@ -266,6 +276,7 @@ function fixture(summaryEnabled = true) {
     signer: { sign },
     newId: () => id,
     transcripts: { write: writeTranscript, remove: removeTranscript },
+    summaries: { read: readSummary, write: writeSummary, remove: removeSummary },
     ...(summaryEnabled ? { summarize } : {}),
   });
   function call(
@@ -354,6 +365,10 @@ function fixture(summaryEnabled = true) {
     history,
     connectFrontend,
     removeTranscript,
+    savedSummaries,
+    readSummary,
+    writeSummary,
+    removeSummary,
     summarize,
     items,
   };
@@ -363,6 +378,7 @@ describe('durable shared Lambda', () => {
   it('summarizes only saved finals from an owned completed session', async () => {
     const f = fixture();
     const route = 'POST /v1/sessions/{sessionId}/summary';
+    const { ownerApi, otherApi } = f.connectFrontend();
     await f.create();
     expect((await f.call(route, undefined, null)).statusCode).toBe(409);
     await f.call(signRoute);
@@ -370,6 +386,9 @@ describe('durable shared Lambda', () => {
     await f.call(completeRoute, {}, null);
     expect((await f.call(route, undefined, null, 'other')).statusCode).toBe(404);
     expect((await f.call(route, { text: 'Untrusted override' }, null)).statusCode).toBe(400);
+    await expect(otherApi.getSummary(id)).resolves.toBeNull();
+    expect(f.readSummary).not.toHaveBeenCalled();
+    await expect(ownerApi.getSummary(id)).resolves.toBeNull();
     expect(f.summarize).not.toHaveBeenCalled();
 
     const response = await f.call(route, undefined, null);
@@ -379,7 +398,17 @@ describe('durable shared Lambda', () => {
       sessionId: id,
       summary: 'Overview: The team discussed next steps.',
     });
+    const text = 'Overview: The team discussed next steps.';
+    expect(f.savedSummaries.get(id)).toBe(text);
+    await expect(ownerApi.getSummary(id)).resolves.toBe(text);
+    await expect(ownerApi.generateSummary(id)).resolves.toBe(text);
+    await expect(otherApi.getSummary(id)).resolves.toBeNull();
     expect(f.summarize).toHaveBeenCalledExactlyOnceWith(final.text);
+    expect(f.writeSummary).toHaveBeenCalledTimes(1);
+    expect((await f.call(deleteRoute, undefined, null)).statusCode).toBe(204);
+    expect(f.removeSummary).toHaveBeenCalledExactlyOnceWith(id);
+    expect(f.savedSummaries.has(id)).toBe(false);
+    await expect(ownerApi.getSummary(id)).resolves.toBeNull();
   });
 
   it('excludes empty transcripts and returns a safe error for model failure', async () => {
@@ -432,6 +461,7 @@ describe('durable shared Lambda', () => {
     });
     const result = await f.call(route, undefined, null);
     expect(result.statusCode).toBe(404);
+    expect(f.writeSummary).not.toHaveBeenCalled();
     expect(result.body).not.toContain('Summary from the deleted transcript.');
   });
 

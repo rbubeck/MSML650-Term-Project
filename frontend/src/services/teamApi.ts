@@ -7,6 +7,7 @@ import {
   sessionPageSchema,
   sessionSchema,
   streamUrlResponseSchema,
+  transcriptSummaryResponseSchema,
   uploadSegmentsRequestSchema,
   uploadSegmentsResponseSchema,
   type CreateSessionRequest,
@@ -29,11 +30,13 @@ export class TeamApi {
     pathname: string,
     body?: unknown,
     key?: string,
+    options?: { signal?: AbortSignal; timeoutMs?: number; allowNotFound?: boolean },
   ): Promise<unknown> {
     if (!this.baseUrl.startsWith('https://') && !/^http:\/\/localhost(:\d+)?$/.test(this.baseUrl)) {
       throw new Error('An HTTPS API Gateway URL is required.');
     }
     const token = await this.getAccessToken();
+    const timeout = AbortSignal.timeout(options?.timeoutMs ?? 15_000);
     const response = await fetch(`${this.baseUrl}${pathname}`, {
       method,
       headers: {
@@ -43,8 +46,9 @@ export class TeamApi {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
+      signal: options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
     });
+    if (response.status === 404 && options?.allowNotFound) return undefined;
     if (!response.ok) {
       // Intentionally do not log request/response bodies, credentials, or signed URLs.
       throw new Error(`API request failed (${response.status}).`);
@@ -72,6 +76,26 @@ export class TeamApi {
       throw new Error('The transcript history response was invalid.');
     }
     return detail.data;
+  }
+  async getSummary(sessionId: string, signal?: AbortSignal): Promise<string | null> {
+    const response = await this.request(
+      'GET',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/summary`,
+      undefined,
+      undefined,
+      { allowNotFound: true, ...(signal ? { signal } : {}) },
+    );
+    return response === undefined ? null : parseSummary(response, sessionId);
+  }
+  async generateSummary(sessionId: string, signal?: AbortSignal): Promise<string> {
+    const response = await this.request(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/summary`,
+      undefined,
+      undefined,
+      { timeoutMs: 35_000, ...(signal ? { signal } : {}) },
+    );
+    return parseSummary(response, sessionId);
   }
   async getTranscriptSegments(sessionId: string, loaded: SavedSegmentPage, signal: AbortSignal) {
     const segments = [...loaded.items];
@@ -170,4 +194,12 @@ export class TeamApi {
     }
     return parsed.data;
   }
+}
+
+function parseSummary(response: unknown, sessionId: string): string {
+  const parsed = transcriptSummaryResponseSchema.safeParse(response);
+  if (!parsed.success || parsed.data.sessionId !== sessionId) {
+    throw new Error('The transcript summary response was invalid.');
+  }
+  return parsed.data.summary;
 }

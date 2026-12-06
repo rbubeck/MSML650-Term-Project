@@ -89,22 +89,25 @@ History returns only owner-checked, acknowledged finals with `client-uploaded` p
 
 With transcript export enabled, completion returns the same session response after the S3 object and export marker are saved. If export fails, the API returns `500 INTERNAL_ERROR`. Calling completion again resumes the export for the same closed session and preserves its original `completedAt`. See [ADR-014](docs/adr/014-transcript-export.md).
 
-Delete hides the session immediately and returns `204` after the transcript file and session records are removed. If cleanup fails, the owner can retry the same DELETE. Later DELETEs after successful cleanup return `404`. An unexpired create key for the deleted session returns `409` until its original expiry.
+Delete hides the session immediately and returns `204` after the transcript export, any saved summary, and session records are removed. If cleanup fails, the owner can retry the same DELETE. Later DELETEs after successful cleanup return `404`. An unexpired create key for the deleted session returns `409` until its original expiry.
 
 ## Transcript summary
 
-`POST /v1/sessions/{sessionId}/summary` uses the same Cognito access token as History. Send an empty request body. The API reads acknowledged finals for the owned completed session and returns `200` with `{ "sessionId": "...", "summary": "..." }`. The summary is plain text and the response uses `Cache-Control: no-store`. No idempotency header is required. Each accepted request generates a new summary.
+Both methods at `/v1/sessions/{sessionId}/summary` use the same Cognito access token as History and accept an empty request body. Success returns `200` with `{ "sessionId": "...", "summary": "..." }`, with plain text and `Cache-Control: no-store`.
+
+- `GET` loads the saved summary for an owned completed transcript. It returns `404` when no summary exists.
+- `POST` returns the saved summary if one exists. Otherwise it reads acknowledged finals for the owned completed session, generates a summary, and saves it to private S3 before returning success. There is no idempotency header.
 
 - `400` for a body, an invalid ID, or a transcript above 96 KiB after formatting.
 - `401` for missing or invalid authentication and `404` for a missing, deleted, or foreign session.
 - `409` for a recording in progress or a completed transcript with no saved speech.
-- `503` when summarization is disabled or inference fails. The UI should allow a manual retry.
+- `503` when summary storage is unavailable, or when a new summary is required and inference is disabled or fails. Storage errors return `500`. The UI allows a manual retry.
 
 Keep the Summarize button disabled for that recording while a request is in flight. Use a request deadline that can accommodate the configured API integration time and display the result as text.
 
 ## Deferred contracts
 
-There are no Phase 1 routes for recorded files, S3 exports, summaries, action items, translations, raw audio, shared sessions, or arbitrary user-profile data. Adding them requires a later ADR and contract update.
+Recorded files, stand-alone action items, translations, raw audio, shared sessions, and arbitrary user-profile data remain deferred. Adding them requires an ADR and contract update.
 
 ## Schema freeze checklist
 

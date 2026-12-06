@@ -28,6 +28,80 @@ function sessionLabel({ title, createdAt }: { title: string; createdAt: string }
     : { title, date: sessionDateTime.format(created) };
 }
 
+function CloudSummary({ sessionId }: { sessionId: string }) {
+  const [summary, setSummary] = useState<string | null>(null);
+  const [status, setStatus] = useState<
+    'loading' | 'ready' | 'generating' | 'load-error' | 'generate-error'
+  >('loading');
+  const [attempt, setAttempt] = useState(0);
+  const generation = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.getSummary(sessionId, controller.signal).then(
+      (saved) => {
+        if (controller.signal.aborted) return;
+        setSummary(saved);
+        setStatus('ready');
+      },
+      () => {
+        if (!controller.signal.aborted) setStatus('load-error');
+      },
+    );
+    return () => {
+      controller.abort();
+      generation.current?.abort();
+    };
+  }, [sessionId, attempt]);
+
+  async function generate() {
+    if (generation.current) return;
+    const controller = new AbortController();
+    generation.current = controller;
+    setStatus('generating');
+    try {
+      const saved = await api.generateSummary(sessionId, controller.signal);
+      if (controller.signal.aborted) return;
+      setSummary(saved);
+      setStatus('ready');
+    } catch {
+      if (!controller.signal.aborted) setStatus('generate-error');
+    } finally {
+      generation.current = null;
+    }
+  }
+
+  return (
+    <section className="cloud-history-summary" aria-label="Transcript summary">
+      <h3>Summary</h3>
+      {summary && <p className="cloud-history-summary-text">{summary}</p>}
+      {status === 'loading' && <p role="status">Loading summary…</p>}
+      {status === 'generating' && <p role="status">Generating summary…</p>}
+      {status === 'load-error' && (
+        <>
+          <p role="alert">Could not load the saved summary.</p>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => {
+              setStatus('loading');
+              setAttempt((count) => count + 1);
+            }}
+          >
+            Retry
+          </button>
+        </>
+      )}
+      {status === 'generate-error' && <p role="alert">Could not generate the summary.</p>}
+      {!summary && (status === 'ready' || status === 'generate-error') && (
+        <button type="button" className="secondary small" onClick={() => void generate()}>
+          {status === 'ready' ? 'Summarize' : 'Retry summary'}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function CloudTranscript({
   sessionId,
   displayName,
@@ -146,6 +220,9 @@ function CloudTranscript({
             <p className="padded-muted" role="alert">
               Could not download the full transcript. Please try again.
             </p>
+          )}
+          {detail.completedAt && (captions.length > 0 || detail.segments.nextCursor) && (
+            <CloudSummary sessionId={sessionId} />
           )}
           {captions.length > 0 ? (
             <div className="cloud-history-reader">

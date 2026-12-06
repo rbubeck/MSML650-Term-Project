@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3ServiceException,
@@ -12,6 +13,10 @@ export interface TranscriptStore {
   remove(sessionId: string): Promise<void>;
 }
 
+export interface SummaryStore extends TranscriptStore {
+  read(sessionId: string): Promise<string | null>;
+}
+
 function preconditionFailed(error: unknown): boolean {
   return error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412;
 }
@@ -20,12 +25,43 @@ export function createS3TranscriptStore(
   client: Pick<S3Client, 'send'>,
   bucket: string,
 ): TranscriptStore {
+  return createTextStore(client, bucket, 'transcripts');
+}
+
+export function createS3SummaryStore(client: Pick<S3Client, 'send'>, bucket: string): SummaryStore {
+  return createTextStore(client, bucket, 'summary');
+}
+
+function createTextStore(
+  client: Pick<S3Client, 'send'>,
+  bucket: string,
+  prefix: 'transcripts' | 'summary',
+): SummaryStore {
   const object = (sessionId: string) => ({
     Bucket: bucket,
-    Key: `transcripts/${encodeURIComponent(sessionId)}.txt`,
+    Key: `${prefix}/${encodeURIComponent(sessionId)}.txt`,
   });
 
   return {
+    async read(sessionId) {
+      try {
+        const result = await client.send(new GetObjectCommand(object(sessionId)));
+        if (!result.Body) throw new Error('Stored text has no body.');
+        if (result.Metadata?.['export'] !== 'complete') {
+          await result.Body.transformToByteArray();
+          return null;
+        }
+        return await result.Body.transformToString('utf-8');
+      } catch (error) {
+        if (
+          error instanceof S3ServiceException &&
+          (error.name === 'NoSuchKey' || error.name === 'NotFound')
+        ) {
+          return null;
+        }
+        throw error;
+      }
+    },
     async write(sessionId, text, canWrite) {
       const target = object(sessionId);
       if (!(await canWrite())) return false;

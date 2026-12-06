@@ -53,10 +53,12 @@ The integrated control Lambda uses `TRANSCRIPTS_BUCKET` for private transcript e
 | Sessions table | `dynamodb:Query`, `dynamodb:BatchWriteItem`, `dynamodb:DeleteItem` |
 | Segments table | `dynamodb:Query`, `dynamodb:BatchWriteItem` |
 | Transcript bucket's `transcripts/*` objects | `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` |
+| Transcript bucket's `summary/*` objects | `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` |
+| Transcript bucket ARN | `s3:ListBucket` so a missing summary returns `404` |
 
 Register `POST /v1/sessions/{sessionId}/complete` and `DELETE /v1/sessions/{sessionId}` with the Cognito authorizer and the control Lambda's payload v2 integration.
 
-Finish writes one SSE-S3 encrypted UTF-8 file at `transcripts/<sessionId>.txt`. A retry uses the same key. Delete hides the session, then removes the file and its DynamoDB finals. Verify the bucket has never had versioning enabled before deployment, since ordinary S3 deletion leaves historical versions intact in a versioned bucket. [ADR-014](adr/014-transcript-export.md) [S3 DeleteObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)
+Finish writes an SSE-S3 encrypted UTF-8 file at `transcripts/<sessionId>.txt`. The summary endpoint uses the same bucket and encryption at `summary/<sessionId>.txt`. Retries use the same keys. Delete hides the session, then removes both objects and the DynamoDB finals. Verify the bucket has never had versioning enabled before deployment, since ordinary S3 deletion leaves historical versions intact in a versioned bucket. [ADR-014](adr/014-transcript-export.md) [ADR-016](adr/016-transcript-summaries.md) [S3 DeleteObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)
 
 After deployment and approval for the development smoke test, run `bash backend/api/scripts/check-transcript-export.sh` from the repository root. The script signs in a Cognito test user, uploads synthetic text, and pauses after Finish so you can check the S3 object before it deletes the test session. Refresh the S3 console afterward to confirm the object is gone.
 

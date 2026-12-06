@@ -1,4 +1,5 @@
 import {
+  BatchGetCommand,
   BatchWriteCommand,
   DeleteCommand,
   GetCommand,
@@ -33,6 +34,58 @@ const final = {
   endMs: 10,
   text: 'Synthetic final',
 };
+
+it('pages the owner’s History index in order and hides stale deletion entries', async () => {
+  const session = (sessionId: string, createdAt: string, state = 'CREATED') => ({
+    userId: 'owner',
+    sessionKey: `session#${sessionId}`,
+    sessionId,
+    title: sessionId,
+    historySortKey: `${createdAt}#${sessionId}`,
+    kind: 'SESSION',
+    state,
+    streamEpoch: 0,
+    languageCode: 'en-US',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  const newest = session('newest', '2026-12-03T12:00:00.000Z');
+  const deleting = session('deleting', '2026-12-02T12:00:00.000Z', 'DELETING');
+  const older = session('older', '2026-12-01T12:00:00.000Z');
+  const last = {
+    userId: deleting.userId,
+    sessionKey: deleting.sessionKey,
+    historySortKey: deleting.historySortKey,
+  };
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ Items: [newest, deleting], LastEvaluatedKey: last })
+    .mockResolvedValueOnce({ Responses: { sessions: [deleting, newest] } })
+    .mockResolvedValueOnce({ Items: [older] })
+    .mockResolvedValueOnce({ Responses: { sessions: [older] } });
+  const repository = new DynamoControlRepository(
+    { send } as unknown as Pick<DynamoDBDocumentClient, 'send'>,
+    { sessions: 'sessions', segments: 'segments', historyIndex: 'sessions-by-created-at' },
+    { now: () => now },
+  );
+  const first = await repository.listSessions('owner', { limit: 2 });
+  if (first.status !== 'OK' || !first.value.nextCursor) throw new Error('Expected another page.');
+  expect(first.value.items.map(({ sessionId }) => sessionId)).toEqual(['newest']);
+  expect(send.mock.calls[0]?.[0]).toBeInstanceOf(QueryCommand);
+  expect(send.mock.calls[0]?.[0].input).toMatchObject({
+    IndexName: 'sessions-by-created-at',
+    ScanIndexForward: false,
+    Limit: 2,
+  });
+  expect(send.mock.calls[1]?.[0]).toBeInstanceOf(BatchGetCommand);
+  expect(send.mock.calls[1]?.[0].input.RequestItems.sessions.ConsistentRead).toBe(true);
+  await expect(
+    repository.listSessions('other', { limit: 2, cursor: first.value.nextCursor }),
+  ).resolves.toEqual({ status: 'INVALID_INPUT' });
+  const next = await repository.listSessions('owner', { limit: 2, cursor: first.value.nextCursor });
+  expect(next).toMatchObject({ status: 'OK', value: { items: [{ sessionId: 'older' }] } });
+  expect(send.mock.calls[2]?.[0].input.ExclusiveStartKey).toEqual(last);
+});
 
 function fixture(summaryEnabled = true) {
   const items = new Map<string, Record<string, unknown>>();

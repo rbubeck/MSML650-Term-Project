@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import {
+  BatchGetCommand,
   BatchWriteCommand,
   DeleteCommand,
   GetCommand,
@@ -9,6 +10,7 @@ import {
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
 import type {
+  BatchGetCommandInput,
   BatchWriteCommandInput,
   BatchWriteCommandOutput,
   DynamoDBDocumentClient,
@@ -33,7 +35,7 @@ import {
 type Write = NonNullable<TransactWriteCommandInput['TransactItems']>[number];
 type Item = Record<string, unknown>;
 type Key = Record<string, string>;
-type Tables = { sessions: string; segments: string };
+type Tables = { sessions: string; segments: string; historyIndex?: string | undefined };
 
 const LIMIT = 4;
 const RECEIPT_SECONDS = 24 * 60 * 60;
@@ -73,6 +75,32 @@ function sessionKey(owner: string, id: string) {
 /** Key for the actual SESSION item, distinguishable by sort-key prefix from epoch/receipt rows. */
 function sessionItemKey(owner: string, id: string) {
   return sessionKey(owner, SESSION_PREFIX + id);
+}
+
+function historyIndexKey(owner: string, payload: unknown) {
+  if (!Array.isArray(payload) || payload.length !== 2) return undefined;
+  const [sessionKey, historySortKey] = payload as unknown[];
+  if (
+    typeof sessionKey !== 'string' ||
+    !sessionKey.startsWith(SESSION_PREFIX) ||
+    typeof historySortKey !== 'string' ||
+    !historySortKey.endsWith(`#${sessionKey.slice(SESSION_PREFIX.length)}`)
+  )
+    return undefined;
+  return { userId: owner, sessionKey, historySortKey };
+}
+
+function historyIndexCursor(owner: string, cursor: string) {
+  const prefix = `history1.${hash(owner)}.`;
+  if (!cursor.startsWith(prefix)) return undefined;
+  try {
+    return historyIndexKey(
+      owner,
+      JSON.parse(Buffer.from(cursor.slice(prefix.length), 'base64url').toString('utf8')),
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 function epochPrefix(id: string) {
@@ -201,7 +229,12 @@ export class DynamoControlRepository implements ControlRepository {
           {
             Put: {
               TableName: this.tables.sessions,
-              Item: { ...sessionItemKey(ownerId, session.sessionId), ...session, kind: 'SESSION' },
+              Item: {
+                ...sessionItemKey(ownerId, session.sessionId),
+                ...session,
+                kind: 'SESSION',
+                historySortKey: `${new Date(session.createdAt).toISOString()}#${session.sessionId}`,
+              },
               ConditionExpression: 'attribute_not_exists(sessionKey)',
             },
           },
@@ -275,6 +308,8 @@ export class DynamoControlRepository implements ControlRepository {
   }
 
   async listSessions(ownerId: string, query: ListSessionsQuery) {
+    if (this.tables.historyIndex)
+      return this.listIndexedSessions(ownerId, query, this.tables.historyIndex);
     const sessions: Session[] = [];
     let nextKey: QueryCommandInput['ExclusiveStartKey'];
     do {
@@ -303,6 +338,66 @@ export class DynamoControlRepository implements ControlRepository {
     );
     return historyPage(sessions, query, ({ sessionId }) =>
       hash(['history-list', ownerId, sessionId]),
+    );
+  }
+
+  private async listIndexedSessions(ownerId: string, query: ListSessionsQuery, indexName: string) {
+    const startKey =
+      query.cursor === undefined ? undefined : historyIndexCursor(ownerId, query.cursor);
+    if (query.cursor !== undefined && !startKey) return invalid;
+
+    const table = this.tables.sessions;
+    const page = await this.client.send(
+      new QueryCommand({
+        TableName: table,
+        IndexName: indexName,
+        KeyConditionExpression: 'userId = :owner',
+        ExpressionAttributeValues: { ':owner': ownerId },
+        ScanIndexForward: false,
+        Limit: query.limit,
+        ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+      }),
+    );
+    const keys = (page.Items ?? []).map((item) => {
+      const key = historyIndexKey(ownerId, [item['sessionKey'], item['historySortKey']]);
+      if (!key || item['userId'] !== ownerId) throw new Error('Invalid History index record.');
+      return key;
+    });
+    const sessions = new Map<string, Session>();
+    let unread: BatchGetCommandInput['RequestItems'] = keys.length
+      ? {
+          [table]: {
+            Keys: keys.map(({ userId, sessionKey }) => ({ userId, sessionKey })),
+            ConsistentRead: true,
+          },
+        }
+      : undefined;
+    for (let attempt = 0; unread?.[table]?.Keys?.length && attempt < LIMIT; attempt++) {
+      const result = await this.client.send(new BatchGetCommand({ RequestItems: unread }));
+      for (const item of result.Responses?.[table] ?? []) {
+        if (
+          item['userId'] === ownerId &&
+          item['kind'] === 'SESSION' &&
+          item['state'] !== 'DELETING' &&
+          typeof item['sessionKey'] === 'string'
+        ) {
+          sessions.set(item['sessionKey'], publicSession(item));
+        }
+      }
+      unread = result.UnprocessedKeys;
+      if (unread?.[table]?.Keys?.length && attempt + 1 < LIMIT) await setTimeout(20 * 2 ** attempt);
+    }
+    if (unread?.[table]?.Keys?.length) throw new Error('History session reads did not settle.');
+
+    const items = keys.flatMap(({ sessionKey }) => sessions.get(sessionKey) ?? []);
+    const last = page.LastEvaluatedKey;
+    return ok(
+      last
+        ? {
+            items,
+            nextCursor: `history1.${hash(ownerId)}.${Buffer.from(JSON.stringify([last['sessionKey'], last['historySortKey']])).toString('base64url')}`,
+          }
+        : { items },
     );
   }
 
@@ -411,7 +506,7 @@ export class DynamoControlRepository implements ControlRepository {
           TableName: this.tables.sessions,
           Key: key,
           ConditionExpression: '#kind = :session AND #state <> :deleting',
-          UpdateExpression: 'SET #state = :deleting',
+          UpdateExpression: 'SET #state = :deleting REMOVE historySortKey',
           ExpressionAttributeNames: { '#kind': 'kind', '#state': 'state' },
           ExpressionAttributeValues: { ':session': 'SESSION', ':deleting': 'DELETING' },
         }),

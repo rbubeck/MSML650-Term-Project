@@ -326,6 +326,7 @@ export async function handler(event: ApiGatewayEvent): Promise<ApiGatewayResult>
           {
             sessions: env['SESSIONS_TABLE'] ?? '',
             segments: env['SEGMENTS_TABLE'] ?? '',
+            historyIndex: env['SESSIONS_HISTORY_INDEX']?.trim(),
           },
           clock,
         ),

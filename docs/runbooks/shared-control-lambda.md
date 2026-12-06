@@ -41,6 +41,13 @@ The frontend sends `PATCH /v1/sessions/{sessionId}` with a JSON body containing 
 3. In the HTTP API's CORS configuration, add `PATCH` to the existing allowed methods. Keep the approved hosted origin and allowed headers, including `authorization` and `content-type`. Deploy the stage if auto-deploy is disabled. [HTTP API CORS](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html)
 4. From the hosted app, rename an owned test transcript. In DevTools, confirm the `OPTIONS` preflight advertises `PATCH` and the `PATCH` returns `200`. Refresh and confirm the new title appears in Recent sessions and Transcript Library. A second test account trying to rename that session should receive `404`.
 
+## Enable the Session History index
+
+1. Review [ADR-017](../adr/017-session-history-index.md) and approve the development account, Region, cost bound, and rollback owner. Deploy the reviewed shared Lambda with `SESSIONS_HISTORY_INDEX` unset. Create a test session and verify its `historySortKey` is present.
+2. With approved operator credentials for the Sessions table and Region, run `node backend/api/scripts/backfill-session-history-index.mjs` with `AWS_REGION` and `SESSIONS_TABLE` set. Review the dry-run count, rerun with `--apply`, then confirm a repeat dry run finds no remaining eligible items. The operator needs `dynamodb:Scan` and `dynamodb:UpdateItem` for this table.
+3. Create the `sessions-by-created-at` global secondary index on the Sessions table. Use String partition key `userId`, String sort key `historySortKey`, and `KEYS_ONLY` projection. Wait for the index to be `ACTIVE`. Grant the Lambda role `dynamodb:Query` on the index and `dynamodb:BatchGetItem` on the Sessions table.
+4. Set `SESSIONS_HISTORY_INDEX=sessions-by-created-at` on the Lambda. Refresh History to restart any open pagination cursors. Verify existing and newly created sessions sort newest first, page without duplicates, and disappear after deletion. Unset the variable to roll back indexed reads.
+
 ## Enable transcript summaries
 
 1. In Ohio, grant the shared Lambda role `bedrock:InvokeModel` for `arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-lite-v1:0`. Ensure the role can use the account's default Bedrock project as required by Converse. Keep Bedrock text invocation logging off for this deployment so prompts and summaries stay out of logs. [Nova Lite regions](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html) · [Converse IAM requirements](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) · [Model invocation logging](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html)

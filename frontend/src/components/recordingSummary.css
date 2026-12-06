@@ -1,0 +1,194 @@
+/* Shared saved-recording and library summary views. */
+.recording-view-tabs {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--cs-line, #dfe1e5);
+  border-radius: 9px;
+  background: var(--cs-surface, var(--cs-sidebar, #f6f7f8));
+}
+.recording-view-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 12px;
+  min-height: 32px;
+  color: var(--cs-muted, #62676f);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.recording-view-tabs button[aria-pressed='true'] {
+  color: var(--cs-ink, #202124);
+  background: var(--cs-hover, #eceef0);
+  font-weight: 650;
+}
+.recording-view-tabs button:hover {
+  color: var(--cs-ink, #202124);
+  background: var(--cs-hover, #eceef0);
+}
+.recording-view-tabs button:focus-visible {
+  outline: 2px solid var(--cs-accent, #2359af);
+  outline-offset: 1px;
+}
+.history-recording-view-bar {
+  flex: none;
+  padding: 12px clamp(18px, 3vw, 36px);
+  border-bottom: 1px solid var(--cs-line, #dfe1e5);
+}
+.recording-summary-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  color: var(--cs-ink, #202124);
+}
+.recording-summary-panel[hidden],
+.recording-transcript-panel[hidden] {
+  display: none !important;
+}
+.recording-summary-content {
+  max-width: 76ch;
+  margin: 0 auto;
+  padding: 24px clamp(18px, 3vw, 36px);
+}
+.recording-summary-content h3 {
+  margin: 0 0 14px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.recording-summary-description,
+.recording-summary-content [role='status'] {
+  color: var(--cs-muted, #62676f);
+  line-height: 1.6;
+}
+.recording-summary-content .secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.recording-summary-text {
+  margin: 0;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.recording-summary-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 0;
+}
+.recording-summary-progress p {
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+.recording-summary-spinner {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--cs-line, #dfe1e5);
+  border-top-color: var(--cs-accent, #2359af);
+  animation: recording-summary-spin 0.8s linear infinite;
+}
+@keyframes recording-summary-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.saved-recording-dock .saved-summary-action {
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .recording-header .recording-view-tabs {
+    order: 3;
+    width: 100%;
+  }
+  .recording-header .recording-view-tabs button {
+    flex: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recording-summary-spinner {
+    animation: none;
+  }
+}
+
+/* Rendered AI summary: the same document styling in Record and Library. */
+.recording-summary-markdown {
+  color: var(--cs-ink, #202124);
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.recording-summary-content .recording-summary-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 24px 0 8px;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 650;
+  color: var(--cs-ink, #202124);
+}
+.recording-summary-content .recording-summary-markdown > :first-child {
+  margin-top: 0;
+}
+.recording-summary-markdown > :last-child {
+  margin-bottom: 0;
+}
+.recording-summary-markdown p {
+  margin: 0 0 12px;
+  white-space: pre-line;
+}
+.recording-summary-markdown :is(ul, ol) {
+  margin: 6px 0 14px;
+  padding-inline-start: 22px;
+}
+.recording-summary-markdown ul {
+  list-style: disc outside;
+}
+.recording-summary-markdown ol {
+  list-style: decimal outside;
+}
+.recording-summary-markdown li {
+  margin: 4px 0;
+  padding-inline-start: 3px;
+}
+.recording-summary-markdown li > p {
+  margin: 0;
+}
+.recording-summary-markdown strong {
+  font-weight: 700;
+}
+.recording-summary-markdown blockquote {
+  margin: 12px 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--cs-line, #dfe1e5);
+  color: var(--cs-muted, #62676f);
+}
+.recording-summary-markdown code {
+  background: var(--cs-hover, #eceef0);
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+.recording-summary-markdown pre {
+  overflow-x: auto;
+  padding: 12px;
+  background: var(--cs-hover, #eceef0);
+  border-radius: 8px;
+}
+.recording-summary-markdown pre code {
+  padding: 0;
+  background: transparent;
+}
+.recording-summary-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--cs-line, #dfe1e5);
+  margin: 18px 0;
+}

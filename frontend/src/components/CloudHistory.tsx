@@ -8,11 +8,11 @@ import { formatHistoryTranscript } from '../lib/transcriptText';
 import { config } from '../config';
 import { TeamApi } from '../services/teamApi';
 import { ContinuousTranscript } from './ContinuousTranscript';
+import { RecordingSummary, RecordingViewTabs, type RecordingView } from './RecordingSummary';
 import './cloudHistory.css';
 
 const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
 const recordingTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
-const recordingDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const sessionDateTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
   timeStyle: 'short',
@@ -23,83 +23,9 @@ function sessionLabel({ title, createdAt }: { title: string; createdAt: string }
   return title === 'Untitled session'
     ? {
         title: `Recording at ${recordingTime.format(created)}`,
-        date: recordingDate.format(created),
+        date: sessionDateTime.format(created),
       }
     : { title, date: sessionDateTime.format(created) };
-}
-
-function CloudSummary({ sessionId }: { sessionId: string }) {
-  const [summary, setSummary] = useState<string | null>(null);
-  const [status, setStatus] = useState<
-    'loading' | 'ready' | 'generating' | 'load-error' | 'generate-error'
-  >('loading');
-  const [attempt, setAttempt] = useState(0);
-  const generation = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void api.getSummary(sessionId, controller.signal).then(
-      (saved) => {
-        if (controller.signal.aborted) return;
-        setSummary(saved);
-        setStatus('ready');
-      },
-      () => {
-        if (!controller.signal.aborted) setStatus('load-error');
-      },
-    );
-    return () => {
-      controller.abort();
-      generation.current?.abort();
-    };
-  }, [sessionId, attempt]);
-
-  async function generate() {
-    if (generation.current) return;
-    const controller = new AbortController();
-    generation.current = controller;
-    setStatus('generating');
-    try {
-      const saved = await api.generateSummary(sessionId, controller.signal);
-      if (controller.signal.aborted) return;
-      setSummary(saved);
-      setStatus('ready');
-    } catch {
-      if (!controller.signal.aborted) setStatus('generate-error');
-    } finally {
-      generation.current = null;
-    }
-  }
-
-  return (
-    <section className="cloud-history-summary" aria-label="Transcript summary">
-      <h3>Summary</h3>
-      {summary && <p className="cloud-history-summary-text">{summary}</p>}
-      {status === 'loading' && <p role="status">Loading summary…</p>}
-      {status === 'generating' && <p role="status">Generating summary…</p>}
-      {status === 'load-error' && (
-        <>
-          <p role="alert">Could not load the saved summary.</p>
-          <button
-            type="button"
-            className="secondary small"
-            onClick={() => {
-              setStatus('loading');
-              setAttempt((count) => count + 1);
-            }}
-          >
-            Retry
-          </button>
-        </>
-      )}
-      {status === 'generate-error' && <p role="alert">Could not generate the summary.</p>}
-      {!summary && (status === 'ready' || status === 'generate-error') && (
-        <button type="button" className="secondary small" onClick={() => void generate()}>
-          {status === 'ready' ? 'Summarize' : 'Retry summary'}
-        </button>
-      )}
-    </section>
-  );
 }
 
 function CloudTranscript({
@@ -109,6 +35,7 @@ function CloudTranscript({
   sessionId: string;
   displayName?: string | undefined;
 }) {
+  const [view, setView] = useState<RecordingView>('transcript');
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -170,8 +97,12 @@ function CloudTranscript({
       streamOffsetMs: segment.streamOffsetMs,
     })) ?? [];
   const label = detail && sessionLabel(detail);
+  const canSummarize = Boolean(
+    detail?.completedAt && (captions.length > 0 || detail.segments.nextCursor),
+  );
+  const showingSummary = canSummarize && view === 'summary';
 
-  async function downloadTranscript() {
+  async function downloadTranscript(format: 'txt' | 'md') {
     if (!detail || !label || downloadRef.current) return;
     const controller = new AbortController();
     downloadRef.current = controller;
@@ -184,7 +115,9 @@ function CloudTranscript({
         controller.signal,
       );
       controller.signal.throwIfAborted();
-      downloadText(label.title, formatHistoryTranscript(segments));
+      const text = formatHistoryTranscript(segments);
+      // Blank lines preserve speaker-turn boundaries in Markdown renderers.
+      downloadText(label.title, format === 'md' ? text.split('\n').join('\n\n') : text, format);
     } catch {
       if (!controller.signal.aborted) setDownloadError(true);
     } finally {
@@ -210,10 +143,20 @@ function CloudTranscript({
               disabled={
                 downloading || (!detail.segments.items.length && !detail.segments.nextCursor)
               }
-              onClick={() => void downloadTranscript()}
+              onClick={() => void downloadTranscript('txt')}
             >
               <Download size={15} aria-hidden="true" />
               {downloading ? 'Preparing download…' : 'Download TXT'}
+            </button>
+            <button
+              type="button"
+              className="secondary small cloud-history-download"
+              disabled={
+                downloading || (!detail.segments.items.length && !detail.segments.nextCursor)
+              }
+              onClick={() => void downloadTranscript('md')}
+            >
+              <Download size={15} aria-hidden="true" /> Download MD
             </button>
           </header>
           {downloadError && (
@@ -221,29 +164,39 @@ function CloudTranscript({
               Could not download the full transcript. Please try again.
             </p>
           )}
-          {detail.completedAt && (captions.length > 0 || detail.segments.nextCursor) && (
-            <CloudSummary sessionId={sessionId} />
+          {canSummarize && (
+            <div className="history-recording-view-bar">
+              <RecordingViewTabs view={view} onChange={setView} />
+            </div>
+          )}
+          {canSummarize && (
+            <div className="recording-summary-panel" hidden={!showingSummary}>
+              <RecordingSummary key={sessionId} sessionId={sessionId} />
+            </div>
           )}
           {captions.length > 0 ? (
-            <div className="cloud-history-reader">
+            <div
+              className="cloud-history-reader recording-transcript-panel"
+              hidden={showingSummary}
+            >
               <ContinuousTranscript captions={captions} context="history" />
             </div>
           ) : (
-            <p className="padded-muted">No saved text yet.</p>
+            !showingSummary && <p className="padded-muted">No saved text yet.</p>
           )}
         </>
       )}
-      {loading && (
+      {!showingSummary && loading && (
         <p className="padded-muted" role="status">
           Loading transcript…
         </p>
       )}
-      {error && (
+      {!showingSummary && error && (
         <p className="padded-muted" role="alert">
           Could not load the transcript. {error}
         </p>
       )}
-      {!loading && (error || detail?.segments.nextCursor) && (
+      {!showingSummary && !loading && (error || detail?.segments.nextCursor) && (
         <button
           className="secondary small cloud-history-action"
           onClick={() => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
@@ -13,6 +13,7 @@ export type SessionChange = { kind: 'rename'; session: Session } | { kind: 'dele
 
 interface Props {
   session: Session;
+  displayTitle?: string;
   children: ReactNode;
   onChanged: (change: SessionChange) => void;
   onMessage: (message: string) => void;
@@ -23,6 +24,7 @@ const api = new TeamApi(config.apiBaseUrl, cognitoAuth.getAccessToken);
 
 export function SessionActions({
   session,
+  displayTitle = session.title,
   children,
   onChanged,
   onMessage,
@@ -30,6 +32,13 @@ export function SessionActions({
 }: Props) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const renameInput = useRef<HTMLInputElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const dialogTitleId = useId();
+  const dialogDescriptionId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
@@ -74,8 +83,56 @@ export function SessionActions({
     };
   }, [position]);
 
-  function open(x: number, y: number) {
+  useEffect(() => {
+    if (!renaming) return;
+    renameInput.current?.focus();
+    renameInput.current?.select();
+  }, [renaming]);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const dialog = deleteDialog.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector<HTMLButtonElement>('[data-delete-cancel]')?.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [confirmDelete]);
+
+  function restoreTriggerFocus() {
+    requestAnimationFrame(() => {
+      if (mounted.current) trigger.current?.focus();
+    });
+  }
+
+  function beginRename() {
     if (disabled || pending.current) return;
+    setPosition(null);
+    setDraftTitle(displayTitle);
+    setRenaming(true);
+  }
+
+  function cancelRename() {
+    if (pending.current) return;
+    setRenaming(false);
+    restoreTriggerFocus();
+  }
+
+  function beginDelete() {
+    if (disabled || pending.current) return;
+    setPosition(null);
+    setConfirmDelete(true);
+  }
+
+  function cancelDelete() {
+    if (pending.current) return;
+    setConfirmDelete(false);
+    restoreTriggerFocus();
+  }
+
+  function open(x: number, y: number) {
+    if (disabled || pending.current || renaming || confirmDelete) return;
     setPosition({
       x: Math.max(8, Math.min(x, window.innerWidth - 200)),
       y: Math.max(8, Math.min(y, window.innerHeight - 150)),
@@ -83,7 +140,7 @@ export function SessionActions({
   }
 
   function context(event: MouseEvent<HTMLDivElement>) {
-    if (disabled || pending.current) return;
+    if (disabled || pending.current || renaming || confirmDelete) return;
     event.preventDefault();
     open(event.clientX, event.clientY);
   }
@@ -91,29 +148,36 @@ export function SessionActions({
   async function perform(action: 'rename' | 'copy' | 'delete') {
     if (disabled || pending.current) return;
     setPosition(null);
-    trigger.current?.focus();
-    let title = '';
+    const title = draftTitle.trim();
     if (action === 'rename') {
-      const entered = window.prompt('Rename transcript', session.title);
-      if (entered === null) return;
-      title = entered.trim();
       if (!title || title.length > 120) {
         onMessage('Enter a title between 1 and 120 characters.');
+        renameInput.current?.focus();
         return;
       }
-      if (title === session.title) return;
+      if (title === displayTitle || title === session.title) {
+        cancelRename();
+        return;
+      }
     }
-    if (action === 'delete' && !window.confirm(`Delete “${session.title}”? This cannot be undone.`))
-      return;
+    if (action === 'copy') trigger.current?.focus();
     pending.current = true;
     setBusy(true);
     try {
       if (action === 'rename') {
         const updated = await api.renameSession(session.sessionId, { title });
-        if (mounted.current) onChanged({ kind: 'rename', session: updated });
+        if (mounted.current) {
+          setRenaming(false);
+          onChanged({ kind: 'rename', session: updated });
+          restoreTriggerFocus();
+        }
       } else if (action === 'delete') {
         await api.deleteSession(session.sessionId);
-        if (mounted.current) onChanged({ kind: 'delete', id: session.sessionId });
+        if (mounted.current) {
+          setConfirmDelete(false);
+          onChanged({ kind: 'delete', id: session.sessionId });
+          restoreTriggerFocus();
+        }
       } else {
         const controller = new AbortController();
         copyRef.current = controller;
@@ -129,6 +193,14 @@ export function SessionActions({
       }
     } catch (error) {
       if (!mounted.current) return;
+      if (action === 'rename') {
+        setRenaming(false);
+        restoreTriggerFocus();
+      }
+      if (action === 'delete') {
+        setConfirmDelete(false);
+        restoreTriggerFocus();
+      }
       const status =
         error instanceof Error
           ? /API request failed \((\d{3})\)/.exec(error.message)?.[1]
@@ -148,26 +220,58 @@ export function SessionActions({
 
   return (
     <div className="session-action-row" onContextMenu={context}>
-      {children}
-      <button
-        ref={trigger}
-        type="button"
-        className="session-action-trigger"
-        aria-label={`Actions for ${session.title}`}
-        title="Session actions"
-        aria-expanded={Boolean(position)}
-        disabled={disabled || busy}
-        onClick={(event) => {
-          if (position) {
-            setPosition(null);
-            return;
-          }
-          const rect = event.currentTarget.getBoundingClientRect();
-          open(rect.right - 192, rect.bottom + 4);
-        }}
-      >
-        <MoreHorizontal size={17} aria-hidden="true" />
-      </button>
+      {renaming ? (
+        <form
+          className="session-inline-rename"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void perform('rename');
+          }}
+        >
+          <input
+            ref={renameInput}
+            aria-label="Rename transcript"
+            title="Enter to save; Escape to cancel"
+            maxLength={120}
+            value={draftTitle}
+            readOnly={busy || disabled}
+            aria-busy={busy}
+            onChange={(event) => setDraftTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelRename();
+              }
+            }}
+            onBlur={() => {
+              if (!pending.current) setRenaming(false);
+            }}
+          />
+        </form>
+      ) : (
+        children
+      )}
+      {!renaming && (
+        <button
+          ref={trigger}
+          type="button"
+          className="session-action-trigger"
+          aria-label={`Actions for ${session.title}`}
+          title="Session actions"
+          aria-expanded={Boolean(position)}
+          disabled={disabled || busy}
+          onClick={(event) => {
+            if (position) {
+              setPosition(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            open(rect.right - 192, rect.bottom + 4);
+          }}
+        >
+          <MoreHorizontal size={17} aria-hidden="true" />
+        </button>
+      )}
       {position &&
         !disabled &&
         createPortal(
@@ -178,20 +282,54 @@ export function SessionActions({
             role="group"
             aria-label="Session actions"
           >
-            <button type="button" onClick={() => void perform('rename')}>
+            <button type="button" onClick={beginRename}>
               <Pencil size={15} /> Rename
             </button>
             <button type="button" onClick={() => void perform('copy')}>
               <Copy size={15} /> Copy transcript
             </button>
-            <button
-              type="button"
-              className="session-action-danger"
-              onClick={() => void perform('delete')}
-            >
+            <button type="button" className="session-action-danger" onClick={beginDelete}>
               <Trash2 size={15} /> Delete
             </button>
           </div>,
+          document.body,
+        )}
+      {confirmDelete &&
+        createPortal(
+          <dialog
+            ref={deleteDialog}
+            className="session-delete-dialog"
+            aria-labelledby={dialogTitleId}
+            aria-describedby={dialogDescriptionId}
+            onCancel={(event) => {
+              event.preventDefault();
+              cancelDelete();
+            }}
+          >
+            <h2 id={dialogTitleId}>Delete transcript?</h2>
+            <p id={dialogDescriptionId}>
+              This will permanently delete <strong>{displayTitle}</strong>. This cannot be undone.
+            </p>
+            <div className="session-delete-dialog-actions">
+              <button
+                type="button"
+                className="session-delete-cancel"
+                data-delete-cancel
+                disabled={busy}
+                onClick={cancelDelete}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="session-delete-confirm"
+                disabled={busy || disabled}
+                onClick={() => void perform('delete')}
+              >
+                {busy ? 'Deleting…' : 'Delete transcript'}
+              </button>
+            </div>
+          </dialog>,
           document.body,
         )}
     </div>

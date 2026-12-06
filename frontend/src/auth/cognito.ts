@@ -37,19 +37,37 @@ function configure(): void {
 
 export interface AccountView {
   label: string;
+  email?: string;
   displayName?: string;
   mode: 'demo' | 'cognito';
 }
 
 async function accountView(label: string): Promise<AccountView> {
-  // Do not prevent sign-in if an existing pool does not grant profile reads.
+  // Keep the existing account label for internal identity; email is presentation only.
+  let email = label.includes('@') ? label.trim() : undefined;
+  let displayName: string | undefined;
   try {
     const attributes = await fetchUserAttributes();
-    const displayName = attributes['name']?.trim();
-    return displayName ? { label, displayName, mode: 'cognito' } : { label, mode: 'cognito' };
+    email = attributes['email']?.trim() || email;
+    displayName = attributes['name']?.trim();
   } catch {
-    return { label, mode: 'cognito' };
+    // Profile reads may be restricted. Do not prevent sign-in.
   }
+  if (!email) {
+    try {
+      const session = await fetchAuthSession();
+      const claim = session.tokens?.idToken?.payload['email'];
+      if (typeof claim === 'string' && claim.trim()) email = claim.trim();
+    } catch {
+      // Keep the account usable even if the optional email claim is unavailable.
+    }
+  }
+  return {
+    label,
+    mode: 'cognito',
+    ...(email ? { email } : {}),
+    ...(displayName ? { displayName } : {}),
+  };
 }
 
 /**

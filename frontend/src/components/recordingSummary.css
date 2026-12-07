@@ -365,3 +365,31 @@
 .panel-download-select select:disabled {
   cursor: not-allowed;
 }
+
+/* Keep the summary toolbar fixed while its content scrolls. */
+@media (min-width: 761px) {
+  .recording-document-split > .recording-summary-panel {
+    overflow: hidden;
+  }
+
+  .recording-document-split .recording-summary-content {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .recording-summary-content > .recording-pane-toolbar {
+    flex-shrink: 0;
+  }
+
+  .recording-summary-scroll {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}

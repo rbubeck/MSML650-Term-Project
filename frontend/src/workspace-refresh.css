@@ -1041,3 +1041,15 @@ a,
     display: none;
   }
 }
+
+/* Center the sign-in page hero content vertically. */
+@media (min-width: 761px) {
+  .auth-visual {
+    justify-content: flex-start;
+  }
+
+  .auth-intro {
+    margin-block: auto;
+    padding-block: 24px;
+  }
+}

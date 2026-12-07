@@ -125,49 +125,51 @@ export function RecordingSummary({
           />
         )}
       </div>
-      {downloadError && <p role="alert">Could not download the summary. Please try again.</p>}
-      {summary && (
-        <div ref={summaryTextRef}>
-          <SummaryMarkdown summary={summary} />
-        </div>
-      )}
-      {status === 'loading' && <p role="status">Loading summary…</p>}
-      {status === 'generating' && (
-        <div className="recording-summary-progress" role="status">
-          <span className="recording-summary-spinner" aria-hidden="true" />
-          <div>
-            <strong>Generating summary…</strong>
-            <p>Reviewing your saved transcript.</p>
+      <div className="recording-summary-scroll">
+        {downloadError && <p role="alert">Could not download the summary. Please try again.</p>}
+        {summary && (
+          <div ref={summaryTextRef}>
+            <SummaryMarkdown summary={summary} />
           </div>
-        </div>
-      )}
-      {status === 'load-error' && (
-        <>
-          <p role="alert">Could not load the saved summary.</p>
-          <button
-            type="button"
-            className="secondary small"
-            onClick={() => {
-              setStatus('loading');
-              setAttempt((count) => count + 1);
-            }}
-          >
-            Retry
+        )}
+        {status === 'loading' && <p role="status">Loading summary…</p>}
+        {status === 'generating' && (
+          <div className="recording-summary-progress" role="status">
+            <span className="recording-summary-spinner" aria-hidden="true" />
+            <div>
+              <strong>Generating summary…</strong>
+              <p>Reviewing your saved transcript.</p>
+            </div>
+          </div>
+        )}
+        {status === 'load-error' && (
+          <>
+            <p role="alert">Could not load the saved summary.</p>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => {
+                setStatus('loading');
+                setAttempt((count) => count + 1);
+              }}
+            >
+              Retry
+            </button>
+          </>
+        )}
+        {status === 'generate-error' && <p role="alert">Could not generate the summary.</p>}
+        {!summary && status === 'ready' && (
+          <p className="recording-summary-description">
+            Generate a summary of this recording. Your original transcript stays unchanged.
+          </p>
+        )}
+        {!summary && (status === 'ready' || status === 'generate-error') && (
+          <button type="button" className="secondary small" onClick={() => void generate()}>
+            <Sparkles size={16} aria-hidden="true" />
+            {status === 'ready' ? 'Summarize' : 'Retry summary'}
           </button>
-        </>
-      )}
-      {status === 'generate-error' && <p role="alert">Could not generate the summary.</p>}
-      {!summary && status === 'ready' && (
-        <p className="recording-summary-description">
-          Generate a summary of this recording. Your original transcript stays unchanged.
-        </p>
-      )}
-      {!summary && (status === 'ready' || status === 'generate-error') && (
-        <button type="button" className="secondary small" onClick={() => void generate()}>
-          <Sparkles size={16} aria-hidden="true" />
-          {status === 'ready' ? 'Summarize' : 'Retry summary'}
-        </button>
-      )}
+        )}
+      </div>
     </section>
   );
 }
